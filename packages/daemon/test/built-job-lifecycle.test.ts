@@ -30,9 +30,9 @@ async function waitForExit(child: ChildProcess, timeoutMs: number, message: stri
 // TASK-110: this test launches the actual built dist/daemon.js as a separate
 // process (see `spawn` below), so the in-process vitest mocks/guard in
 // test/setup/no-real-provider-cli.ts cannot reach it -- computeDefaultModelListFetchers
-// runs for real inside that child on listen(). VSAGENT_CODEX_EXECUTABLE already
+// runs for real inside that child on listen(). SESSIONPLANE_CODEX_EXECUTABLE already
 // redirects its Codex startup fetch at the fake-codex-app-server.mjs fixture below;
-// VSAGENT_CLAUDE_EXECUTABLE does the same for Claude by pointing findClaudeExecutable()
+// SESSIONPLANE_CLAUDE_EXECUTABLE does the same for Claude by pointing findClaudeExecutable()
 // at /bin/false, a real, already-executable no-op that exits immediately, so the
 // Agent SDK spawns that instead of the developer's actual `claude` (no real user
 // settings, hooks, or credentials touched). The startup fetch's own try/catch
@@ -44,7 +44,7 @@ const FAKE_CLAUDE_EXECUTABLE = '/usr/bin/false';
 async function launch(root: string) {
   const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
   const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
-  const env = { PATH: process.env.PATH!, VSAGENT_HOME: join(root, 'vsagent'), VSAGENT_CLAUDE_DIR: join(root, 'claude'), VSAGENT_CLAUDE_STATE_FILE: join(root, 'claude.json'), VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake'), VSAGENT_CODEX_EXECUTABLE: fake, VSAGENT_CLAUDE_EXECUTABLE: FAKE_CLAUDE_EXECUTABLE, VSAGENT_DETACHED_JOBS: '1', VSAGENT_DEBUG_RUNNER: '1' };
+  const env = { PATH: process.env.PATH!, SESSIONPLANE_HOME: join(root, 'vsagent'), SESSIONPLANE_CLAUDE_DIR: join(root, 'claude'), SESSIONPLANE_CLAUDE_STATE_FILE: join(root, 'claude.json'), SESSIONPLANE_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), SESSIONPLANE_FAKE_CODEX_ROOT: join(root, 'fake'), SESSIONPLANE_CODEX_EXECUTABLE: fake, SESSIONPLANE_CLAUDE_EXECUTABLE: FAKE_CLAUDE_EXECUTABLE, SESSIONPLANE_DETACHED_JOBS: '1', SESSIONPLANE_DEBUG_RUNNER: '1' };
   const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push({ root, child });
   let stderr = ''; child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
   let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'vsagent', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
@@ -118,7 +118,7 @@ describe('built daemon detached-job lifecycle', () => {
     expect(attempts).toEqual(['kill']);
   });
   it('preserves fixture metadata when its daemon cannot be confirmed stopped', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-cleanup-metadata-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-cleanup-metadata-'));
     writeFileSync(join(root, 'metadata.json'), '{}');
     const child = {
       exitCode: null, signalCode: null, kill() {},
@@ -132,7 +132,7 @@ describe('built daemon detached-job lifecycle', () => {
     }
   });
   it('keeps completion off by default and delivers one failed result after busy-to-idle recovery', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-completion-')); roots.push(root); const first = await launch(root);
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-built-completion-')); roots.push(root); const first = await launch(root);
     const ordinary = await first.call('jobs.spawn', { kind: 'shell', cwd: root, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
     await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.state).toMatch(/exited|failed/), eventual);
     expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.completion).toBeUndefined();
@@ -175,7 +175,7 @@ describe('built daemon detached-job lifecycle', () => {
     third.close();
   }, 35_000);
   it('delivers empty, already-sampled, and stopped opted-in child outcomes through public RPCs', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-terminal-results-')); roots.push(root); const daemon = await launch(root);
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-built-terminal-results-')); roots.push(root); const daemon = await launch(root);
     const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
     const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result'));
     const finishCompletion = async (count: number) => {
@@ -210,7 +210,7 @@ describe('built daemon detached-job lifecycle', () => {
     daemon.close();
   }, 35_000);
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-built-job-')); roots.push(root); const first = await launch(root);
     const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
     await first.call('sessions.send', { sessionId, text: 'controlled initiating turn' });
     let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); }, eventual);

@@ -25,7 +25,7 @@
 //    loud, specific error instead of silently succeeding. It only matches the
 //    executables findClaudeExecutable()/findCodexExecutable() resolve from
 //    the ambient environment at setup time -- before any test overrides
-//    VSAGENT_CLAUDE_EXECUTABLE/VSAGENT_CODEX_EXECUTABLE -- so tests that
+//    SESSIONPLANE_CLAUDE_EXECUTABLE/SESSIONPLANE_CODEX_EXECUTABLE -- so tests that
 //    point those env vars (or CodexAppServerTransport.spawnProcess) at a
 //    fixture script keep working: their fixture is a different path, and its
 //    basename ('fake-codex-app-server.mjs') is neither 'claude' nor 'codex'.
@@ -85,7 +85,7 @@ function guardedChildProcess(
     throw new Error(
       `TASK-110 guard: a daemon test tried to spawn the real ${provider} CLI (${command}). ` +
         'Daemon tests must never launch a real provider CLI: inject DaemonServerOptions.modelListFetchers, ' +
-        'point VSAGENT_CLAUDE_EXECUTABLE/VSAGENT_CODEX_EXECUTABLE or CodexAppServerTransport.spawnProcess at a ' +
+        'point SESSIONPLANE_CLAUDE_EXECUTABLE/SESSIONPLANE_CODEX_EXECUTABLE or CodexAppServerTransport.spawnProcess at a ' +
         'fixture, or mock the SDK/transport the way fetch-claude-model-list.test.ts and codex-runner.test.ts do.',
     );
   }
@@ -148,7 +148,7 @@ vi.mock('child_process', async (importOriginal) => guardedChildProcess(await imp
  * initialization" the first time this guard shipped.
  */
 async function resolveRealClaudePath(): Promise<string | undefined> {
-  const override = process.env['VSAGENT_CLAUDE_EXECUTABLE'];
+  const override = process.env['SESSIONPLANE_CLAUDE_EXECUTABLE'];
   if (override !== undefined) {
     try {
       accessSync(override, constants.X_OK);
@@ -171,7 +171,7 @@ async function resolveRealClaudePath(): Promise<string | undefined> {
 
 /** Mirrors resolveCodexExecutable()/findExecutable() in runners/codex-executable.ts. */
 function resolveRealCodexPath(): string | undefined {
-  const name = process.env['VSAGENT_CODEX_EXECUTABLE'] ?? 'codex';
+  const name = process.env['SESSIONPLANE_CODEX_EXECUTABLE'] ?? 'codex';
   if (name.includes('/') || name.includes('\\')) {
     try {
       accessSync(name, constants.X_OK);

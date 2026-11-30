@@ -11,7 +11,7 @@ import {
 } from "../src/job-output-disk.js";
 
 async function home() {
-  return mkdtemp(join(tmpdir(), "vsagent-output-"));
+  return mkdtemp(join(tmpdir(), "sessionplane-output-"));
 }
 async function store(
   dir?: string,

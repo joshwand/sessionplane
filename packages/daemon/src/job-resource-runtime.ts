@@ -43,12 +43,12 @@ export class JobResourceRuntime {
   private terminalMaintenance: Promise<void> | undefined;
   private disposed = false;
 
-  constructor(readonly vsagentDir: string, private readonly registry: JobRegistry, private readonly output: JobOutputStore, options: JobResourceRuntimeOptions = {}) {
-    this.ledger = options.ledger ?? new JobOutputBudget(vsagentDir);
+  constructor(readonly stateDir: string, private readonly registry: JobRegistry, private readonly output: JobOutputStore, options: JobResourceRuntimeOptions = {}) {
+    this.ledger = options.ledger ?? new JobOutputBudget(stateDir);
     this.connectManaged = options.connectManaged ?? JobSupervisorConnection.fromDescriptor;
     this.faults = options.faults;
     this.observedDrain = options.observedDrain;
-    this.service = new JobResourceService(vsagentDir, {
+    this.service = new JobResourceService(stateDir, {
       ledger: this.ledger,
       inventory: () => this.inventory(),
       maintain: (request) => this.maintain(request.owner, request.capBytes),
@@ -75,11 +75,11 @@ export class JobResourceRuntime {
     if (!grant || !sameGrant(grant, resource.grant) || grant.identity !== resource.identity) throw new Error('retirement resource changed');
     const job = this.registry.get(jobId); if (!job || !terminal(job.state)) throw new Error('retirement job is not terminal');
     if (job.ownership === 'managed') {
-      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      const marker = await readPrivateJson<ManagedMarker>(join(this.stateDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
       if (marker.kind !== 'value' || resource.identity !== `managed:${marker.value.nonce}`) throw new Error('managed owner marker changed');
-      const retired = await readPrivateJson<RetiredManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
+      const retired = await readPrivateJson<RetiredManagedMarker>(join(this.stateDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
       if (retired.kind === 'value' && retired.value.jobId === jobId && retired.value.nonce === marker.value.nonce) return { kind: 'retired' };
-      const connection = await this.connectManaged(join(this.vsagentDir, 'jobs', jobId, 'supervisor.json'));
+      const connection = await this.connectManaged(join(this.stateDir, 'jobs', jobId, 'supervisor.json'));
       if (!connection.retireOwner) throw new Error('managed owner retirement is unavailable');
       const proof = await connection.retireOwner();
       if (proof.jobId !== jobId || proof.nonce !== marker.value.nonce || !proof.drained || proof.capBytes !== 0 || proof.retainedBytes !== 0) throw new Error('managed owner retirement proof is invalid');
@@ -119,9 +119,9 @@ export class JobResourceRuntime {
   private async terminalProof(owner: ResourceOwner, grant: OutputGrant): Promise<{ durableCapBytes: number; retainedBytes: number } | undefined> {
     const target = Math.min(grant.bytes, TERMINAL_CAP_BYTES);
     if (owner.kind === 'managed') {
-      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      const marker = await readPrivateJson<ManagedMarker>(join(this.stateDir, 'jobs', owner.jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
       if (marker.kind !== 'value' || owner.identity !== `managed:${marker.value.nonce}`) return undefined;
-      const connection = await this.connectManaged(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor.json'));
+      const connection = await this.connectManaged(join(this.stateDir, 'jobs', owner.jobId, 'supervisor.json'));
       const before = await connection.maintainOwner();
       if (before.jobId !== owner.jobId || before.nonce !== marker.value.nonce || !before.drained || !validTime(before.terminalAt)) return undefined;
       const after = await connection.maintainOwner(target);
@@ -145,8 +145,8 @@ export class JobResourceRuntime {
     const owners: ResourceOwner[] = [];
     let complete = true;
     for (const jobId of entries) {
-      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
-      let source = await readPrivateJson<ObservedSource>(join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
+      const marker = await readPrivateJson<ManagedMarker>(join(this.stateDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      let source = await readPrivateJson<ObservedSource>(join(this.stateDir, 'jobs', jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
       if (marker.kind === 'unsafe' || source.kind === 'unsafe' || (marker.kind === 'value' && source.kind === 'value')) { complete = false; continue; }
       const job = jobs.get(jobId);
       if (marker.kind === 'value') {
@@ -154,7 +154,7 @@ export class JobResourceRuntime {
         // The descriptor authenticates this owner; registry loss must not turn
         // a live supervisor into an uncharged output writer.
         const verified = marker.value.jobId === jobId;
-        const retired = await readPrivateJson<RetiredManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
+        const retired = await readPrivateJson<RetiredManagedMarker>(join(this.stateDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
         const retiredOwner = retired.kind === 'value' && retired.value.jobId === jobId && retired.value.nonce === marker.value.nonce;
         if (retiredOwner && await this.ledger.get(ownerIdFor(jobId)) === undefined) continue;
         const owner: ResourceOwner = { jobId, kind: 'managed', identity: `managed:${marker.value.nonce}`, retainedBytes: 0, durableCapBytes: 0, verified, reachable: verified };
@@ -197,23 +197,23 @@ export class JobResourceRuntime {
       complete = false;
     }
     for (const job of listed) if (!entries.has(job.jobId)) complete = false;
-    return { complete, ledgerPresent: await regularFile(join(this.vsagentDir, 'job-output-budget.json')), owners };
+    return { complete, ledgerPresent: await regularFile(join(this.stateDir, 'job-output-budget.json')), owners };
   }
 
   private async maintain(owner: ResourceOwner, capBytes: number): Promise<{ durableCapBytes: number; retainedBytes: number }> {
     if (owner.kind === 'managed') {
-      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      const marker = await readPrivateJson<ManagedMarker>(join(this.stateDir, 'jobs', owner.jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
       if (marker.kind !== 'value' || marker.value.jobId !== owner.jobId || owner.identity !== `managed:${marker.value.nonce}`) throw new Error('managed owner marker changed');
       return this.managedProof(owner, capBytes, marker.value.nonce);
     }
-    const source = await readPrivateJson<ObservedSource>(join(this.vsagentDir, 'jobs', owner.jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
+    const source = await readPrivateJson<ObservedSource>(join(this.stateDir, 'jobs', owner.jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
     const job = this.registry.get(owner.jobId);
     if (source.kind !== 'value' || !source.value.owner || source.value.owner.identity !== owner.identity || job?.ownership !== 'observed' || job.process?.pid !== source.value.owner.pid || job.process.procStart !== source.value.owner.procStart) throw new Error('observed owner source changed');
     return this.observedProof(owner, capBytes);
   }
 
   private async managedProof(owner: ResourceOwner, capBytes?: number, expectedNonce?: string): Promise<{ durableCapBytes: number; retainedBytes: number }> {
-    const connection = await this.connectManaged(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor.json'));
+    const connection = await this.connectManaged(join(this.stateDir, 'jobs', owner.jobId, 'supervisor.json'));
     const proof = await connection.maintainOwner(capBytes);
     if (proof.jobId !== owner.jobId || proof.nonce !== (expectedNonce ?? owner.identity.slice('managed:'.length)) || !proofOf(proof, capBytes ?? MAX_OWNER_OUTPUT_GRANT_BYTES)) throw new Error('managed owner proof is invalid');
     return { durableCapBytes: proof.capBytes, retainedBytes: proof.retainedBytes };
@@ -226,7 +226,7 @@ export class JobResourceRuntime {
 
   private async jobDirectories(): Promise<Set<string> | undefined> {
     try {
-      const root = join(this.vsagentDir, 'jobs'); const stat = await lstat(root);
+      const root = join(this.stateDir, 'jobs'); const stat = await lstat(root);
       if (!stat.isDirectory() || stat.isSymbolicLink()) return undefined;
       const result = new Set<string>();
       const directory = await opendir(root); let count = 0;
@@ -240,7 +240,7 @@ export class JobResourceRuntime {
     } catch (error: any) { return error?.code === 'ENOENT' ? new Set() : undefined; }
   }
   private async writeObservedSource(jobId: string, source: ObservedSource): Promise<void> {
-    const directory = join(this.vsagentDir, 'jobs', jobId); const path = join(directory, 'observed-source.json'); const temporary = `${path}.${randomUUID()}.tmp`;
+    const directory = join(this.stateDir, 'jobs', jobId); const path = join(directory, 'observed-source.json'); const temporary = `${path}.${randomUUID()}.tmp`;
     try {
       const stat = await lstat(directory); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('unsafe source directory');
       const text = JSON.stringify(source); if (Buffer.byteLength(text) > SOURCE_MAX_BYTES) throw new Error('source too large');

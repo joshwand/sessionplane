@@ -11,18 +11,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { resolveEnv } from '../src/env.js';
 import { configureLog, daemonLogPath, describeError, log } from '../src/log.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-log-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-log-'));
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
 function envAt(dir: string) {
-  return resolveEnv({ VSAGENT_HOME: dir, VSAGENT_CLAUDE_DIR: join(dir, 'claude') });
+  return resolveEnv({ SESSIONPLANE_HOME: dir, SESSIONPLANE_CLAUDE_DIR: join(dir, 'claude') });
 }
 
 describe('daemon log', () => {
-  it('writes timestamped lines under VSAGENT_HOME and never under the home directory', () => {
+  it('writes timestamped lines under SESSIONPLANE_HOME and never under the home directory', () => {
     const dir = join(root, 'basic');
     const env = envAt(dir);
     expect(daemonLogPath(env)).toBe(join(dir, 'daemon.log'));

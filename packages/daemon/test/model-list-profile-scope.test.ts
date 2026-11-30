@@ -115,15 +115,15 @@ describe('models.list profile scoping', () => {
     await (server as unknown as { modelListWrites: Promise<void> }).modelListWrites;
   }
 
-  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; vsagentDir: string } } {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-model-profile-scope-'));
+  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; stateDir: string } } {
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-model-profile-scope-'));
     roots.push(root);
     return {
       root,
       env: {
         claudeDir: join(root, '.claude'),
         claudeStateFile: join(root, '.claude.json'),
-        vsagentDir: join(root, '.vsagent'),
+        stateDir: join(root, '.sessionplane'),
       },
     };
   }
@@ -132,7 +132,7 @@ describe('models.list profile scoping', () => {
     const { root, env } = makeRoot();
     const server = new DaemonServer(env);
     servers.push(server);
-    const cachePath = join(env.vsagentDir, 'model-list-cache.json');
+    const cachePath = join(env.stateDir, 'model-list-cache.json');
 
     // Unprofiled session first: its own runner's list feeds the shared cache.
     let unprofiledRunner: FakeRunner | undefined;
@@ -205,7 +205,7 @@ describe('models.list profile scoping', () => {
     const { root, env } = makeRoot();
     const server = new DaemonServer(env);
     servers.push(server);
-    const cachePath = join(env.vsagentDir, 'model-list-cache.json');
+    const cachePath = join(env.stateDir, 'model-list-cache.json');
 
     server.runnerFactory = (events) => new FakeRunner(events, UNPROFILED_MODELS);
     const info = await server.listen();
@@ -235,15 +235,15 @@ describe('model-list-cache.json atomic write', () => {
 
   it('leaves no temp file behind and the final file is valid JSON', async () => {
     const { saveModelListStore, modelListStorePath } = await import('../src/model-list-store.js');
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-model-cache-atomic-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-model-cache-atomic-'));
     roots.push(root);
-    const env = { claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), vsagentDir: join(root, '.vsagent') };
+    const env = { claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), stateDir: join(root, '.sessionplane') };
     const path = modelListStorePath(env as Parameters<typeof modelListStorePath>[0]);
 
     await saveModelListStore(path, new Map([['claude', UNPROFILED_MODELS]]));
 
     expect(existsSync(path)).toBe(true);
-    const entries = readdirSync(env.vsagentDir);
+    const entries = readdirSync(env.stateDir);
     expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
     expect(parsed.claude).toEqual(UNPROFILED_MODELS);

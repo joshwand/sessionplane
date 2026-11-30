@@ -19,9 +19,9 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-status-detail-'));
-const vsagentDir = join(fixtureRoot, '.vsagent');
-const logPath = join(vsagentDir, 'daemon.log');
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-status-detail-'));
+const stateDir = join(fixtureRoot, '.sessionplane');
+const logPath = join(stateDir, 'daemon.log');
 const SESSION = 'dddddddd-1111-2222-3333-444444444444';
 const FAILURE = 'Error: SDK transport closed unexpectedly (code 1)';
 
@@ -98,7 +98,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir,
+    stateDir,
   });
   const factory = (events: RunnerEvents): FailingRunner => {
     lastRunner = new FailingRunner(events);

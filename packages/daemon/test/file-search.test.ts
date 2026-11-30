@@ -16,7 +16,7 @@ import {
   rankFileMatches,
 } from '../src/file-search.js';
 
-const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-file-search-')));
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-file-search-')));
 const PROJECT = join(fixtureRoot, 'project');
 
 /** Every file in the fixture project, relative to it. */

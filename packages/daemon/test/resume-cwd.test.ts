@@ -8,7 +8,7 @@ vi.unmock('../src/resume-cwd.js');
 
 import { missingCwdMessage, resolveResumeCwd } from '../src/resume-cwd.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-resume-cwd-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-resume-cwd-'));
 const launch = join(root, 'repo');
 const deleted = join(launch, '.claude', 'worktrees', 'agent-gone');
 mkdirSync(launch, { recursive: true });

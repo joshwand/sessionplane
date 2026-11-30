@@ -12,10 +12,10 @@ import { JobSupervisorConnection, processIdentity } from '../src/job-supervisor.
 const homes: string[] = [];
 const servers: DaemonServer[] = [];
 const observedChildren: ChildProcess[] = [];
-afterEach(async () => { for (const child of observedChildren.splice(0)) { try { child.kill('SIGKILL'); } catch {} } await Promise.all(servers.splice(0).map((server) => server.close())); for (const home of homes.splice(0)) { const root = join(home, '.vsagent', 'jobs'); for (const entry of (() => { try { return readdirSync(root); } catch { return []; } })()) { const descriptor = join(root, entry, 'supervisor.json'); try { const connection = await JobSupervisorConnection.fromDescriptor(descriptor); await connection.stop({ force: true }); } catch {} try { process.kill(JSON.parse(readFileSync(descriptor, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {} } await new Promise((resolve) => setTimeout(resolve, 80)); rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } });
+afterEach(async () => { for (const child of observedChildren.splice(0)) { try { child.kill('SIGKILL'); } catch {} } await Promise.all(servers.splice(0).map((server) => server.close())); for (const home of homes.splice(0)) { const root = join(home, '.sessionplane', 'jobs'); for (const entry of (() => { try { return readdirSync(root); } catch { return []; } })()) { const descriptor = join(root, entry, 'supervisor.json'); try { const connection = await JobSupervisorConnection.fromDescriptor(descriptor); await connection.stop({ force: true }); } catch {} try { process.kill(JSON.parse(readFileSync(descriptor, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {} } await new Promise((resolve) => setTimeout(resolve, 80)); rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } });
 
 async function start(home: string, options: ConstructorParameters<typeof DaemonServer>[2] = {}, configure?: (server: DaemonServer) => void) {
-  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), vsagentDir: join(home, '.vsagent') }, undefined, { detachedJobsEnabled: true, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), ...options });
+  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), stateDir: join(home, '.sessionplane') }, undefined, { detachedJobsEnabled: true, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), ...options });
   configure?.(server);
   servers.push(server); const info = await server.listen(); return { server, info };
 }
@@ -31,7 +31,7 @@ function spawnParams(code: string) { return { kind: 'shell', label: 'tiny child'
 
 describe('managed job lifecycle RPC', () => {
   it('leaves a managed job alive after its initiating runner turn completes', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home); const sessionId = '11111111-2222-3333-4444-555555555555';
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-managed-rpc-')); homes.push(home); const sessionId = '11111111-2222-3333-4444-555555555555';
     const project = join(home, '.claude', 'projects', '-managed-rpc'); mkdirSync(project, { recursive: true });
     writeFileSync(join(project, `${sessionId}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u', parentUuid: null, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString(), message: { role: 'user', content: 'hi' } }) + '\n');
     let events: any; let runner: any;
@@ -46,7 +46,7 @@ describe('managed job lifecycle RPC', () => {
     await vi.waitFor(() => { expect(server.hasLiveWork).toBe(false); expect(server.hasRunningWork).toBe(false); }, { timeout: 4_000 }); client.close();
   });
   it('spawns independently of the initiating RPC, rejects a failed launch truthfully, and serializes stop', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home);
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-managed-rpc-')); homes.push(home);
     const { info } = await start(home); const client = await connect(info);
     const spawned = await client.call('jobs.spawn', spawnParams("process.stdout.write('alive\\n'); setInterval(() => {}, 1000)"));
     expect(spawned.result.job.state).toMatch(/starting|running/);
@@ -66,7 +66,7 @@ describe('managed job lifecycle RPC', () => {
   });
 
   it('blocks ordinary and when-idle retirement while a managed job lives, then recovers output after forced close', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home);
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-managed-rpc-')); homes.push(home);
     let now = 0; let exits = 0;
     const first = await start(home, { scheduleTeardown: (fn) => setTimeout(fn, 0) }); const client = await connect(first.info);
     const governor = new IdleGovernor({ getWorkState: () => ({ hasClients: first.server.clientCount > 0, hasRunningWork: first.server.hasRunningWork, hasNeedsInput: first.server.hasNeedsInput }), onExit: () => { exits++; }, idleExitMs: 0, checkIntervalMs: 1, now: () => now });
@@ -89,7 +89,7 @@ describe('managed job lifecycle RPC', () => {
   });
 
   it('keeps mixed managed and observed capture grants across a daemon restart', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home); const logs = join(home, 'logs'); mkdirSync(logs); const log = join(logs, 'observed.log'); writeFileSync(log, '');
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-managed-rpc-')); homes.push(home); const logs = join(home, 'logs'); mkdirSync(logs); const log = join(logs, 'observed.log'); writeFileSync(log, '');
     const child = spawn(process.execPath, ['-e', `setInterval(() => require('fs').appendFileSync(${JSON.stringify(log)}, 'observed\\n'), 30)`], { stdio: 'ignore' });
     observedChildren.push(child);
     const identity = async (pid: number, expected?: string) => { const value = await processIdentity(pid); return !value ? { kind: 'unavailable' as const } : expected && expected !== value.procStart ? { kind: 'mismatched' as const } : { kind: 'matched' as const, identity: value }; };

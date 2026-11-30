@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deliberately small, disk-backed Codex app-server for isolated daemon tests.
-// It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
+// It never reads CODEX_HOME or credentials: SESSIONPLANE_FAKE_CODEX_ROOT is mandatory.
 // Write the exact active turn id plus a newline to <root>/complete/<threadId>.
 // The child that last resumed that thread owns the turn and emits turn/completed.
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -10,9 +10,9 @@ import { createServer } from 'node:http';
 import readline from 'node:readline';
 import { WebSocketServer } from 'ws';
 
-const root = process.env.VSAGENT_FAKE_CODEX_ROOT;
+const root = process.env.SESSIONPLANE_FAKE_CODEX_ROOT;
 if (!root) {
-  process.stderr.write('VSAGENT_FAKE_CODEX_ROOT is required for the fake Codex app-server\n');
+  process.stderr.write('SESSIONPLANE_FAKE_CODEX_ROOT is required for the fake Codex app-server\n');
   process.exitCode = 2;
   process.exit();
 }
@@ -176,7 +176,7 @@ function handleLocked(message) {
     response(id, { turn: { id: turn.id, status: turn.status } });
     notification('turn/started', { threadId: thread.id, turn: { id: turn.id } });
     notification('item/started', { threadId: thread.id, turnId: turn.id, item });
-    if (process.env.VSAGENT_FAKE_CODEX_TURN_MODE === 'auto') complete(thread, turn);
+    if (process.env.SESSIONPLANE_FAKE_CODEX_TURN_MODE === 'auto') complete(thread, turn);
     return;
   }
   if (method === 'turn/interrupt') {

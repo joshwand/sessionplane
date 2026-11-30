@@ -31,14 +31,14 @@ let rpcResponses: Record<string, { result?: unknown; error?: { code: number; mes
 function writeDaemonInfo(buildId?: string): void {
   const info: Record<string, unknown> = { port, token: 'test-token', pid: process.pid };
   if (buildId !== undefined) info['buildId'] = buildId;
-  writeFileSync(join(root, '.vsagent', 'daemon.json'), JSON.stringify(info));
+  writeFileSync(join(root, '.sessionplane', 'daemon.json'), JSON.stringify(info));
 }
 
 async function connectAndCollectSkew(): Promise<VersionSkew[]> {
   const skews: VersionSkew[] = [];
   const client = new DaemonClient({
     daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-    vsagentDir: join(root, '.vsagent'),
+    stateDir: join(root, '.sessionplane'),
     onVersionSkew: (skew) => skews.push(skew),
   });
   clients.push(client);
@@ -47,8 +47,8 @@ async function connectAndCollectSkew(): Promise<VersionSkew[]> {
 }
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), 'vsagent-skew-'));
-  mkdirSync(join(root, '.vsagent'), { recursive: true });
+  root = mkdtempSync(join(tmpdir(), 'sessionplane-skew-'));
+  mkdirSync(join(root, '.sessionplane'), { recursive: true });
   mkdirSync(join(root, 'bundle'), { recursive: true });
   writeFileSync(join(root, 'bundle', 'daemon.mjs'), '');
   writeFileSync(
@@ -137,7 +137,7 @@ describe('DaemonClient build-skew detection', () => {
     const skews: VersionSkew[] = [];
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
       onVersionSkew: (skew) => skews.push(skew),
     });
     clients.push(client);
@@ -176,7 +176,7 @@ describe('DaemonClient restartDaemon SIGTERM fallback', () => {
     });
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -197,7 +197,7 @@ describe('DaemonClient restartDaemon SIGTERM fallback', () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -239,7 +239,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     });
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -262,7 +262,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -293,7 +293,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     });
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -324,7 +324,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     });
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();
@@ -354,7 +354,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     });
     const client = new DaemonClient({
       daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     });
     clients.push(client);
     await client.connect();

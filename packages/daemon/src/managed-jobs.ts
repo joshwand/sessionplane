@@ -63,7 +63,7 @@ export class ManagedJobs {
   /** Retirement owns terminal output cleanup after this fence is raised. */
   private readonly retiring = new Set<string>();
 
-  constructor(readonly vsagentDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
+  constructor(readonly stateDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
     if (!hooks.supervisorScript) throw new ManagedJobError('A supervisor script is required.', 'Invalid');
   }
   setResources(resources: JobResourceService | undefined): void { if (resources === undefined) delete this.hooks.resources; else this.hooks.resources = resources; }
@@ -78,8 +78,8 @@ export class ManagedJobs {
     this.assertOpen();
     for (const job of this.registry.list().jobs) {
       if (job.ownership !== 'managed') continue;
-      const descriptor = join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json');
-      const marker = join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json');
+      const descriptor = join(this.stateDir, 'jobs', job.jobId, 'supervisor.json');
+      const marker = join(this.stateDir, 'jobs', job.jobId, 'supervisor-owner.json');
       if (!await regularFile(marker)) continue; // pre-supervisor/legacy records remain readable.
       this.supervisorOwnedOutput.add(job.jobId);
       if (terminal(job.state)) continue;
@@ -146,8 +146,8 @@ export class ManagedJobs {
     this.polling = true;
     let done!: () => void; this.pollCompletion = new Promise<void>((resolve) => { done = resolve; });
     try {
-      for (const job of this.registry.list().jobs) if (job.ownership === 'managed' && !this.retiring.has(job.jobId) && !terminal(job.state) && !this.live.has(job.jobId) && await regularFile(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json'))) {
-        this.supervisorOwnedOutput.add(job.jobId); try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json')) }); } catch (error) { await this.reconcileUnavailable(job, error); }
+      for (const job of this.registry.list().jobs) if (job.ownership === 'managed' && !this.retiring.has(job.jobId) && !terminal(job.state) && !this.live.has(job.jobId) && await regularFile(join(this.stateDir, 'jobs', job.jobId, 'supervisor-owner.json'))) {
+        this.supervisorOwnedOutput.add(job.jobId); try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(join(this.stateDir, 'jobs', job.jobId, 'supervisor.json')) }); } catch (error) { await this.reconcileUnavailable(job, error); }
       }
       await Promise.all([...this.live.keys()].filter((id) => !this.retiring.has(id)).map((id) => this.pollOne(id)));
     }
@@ -157,7 +157,7 @@ export class ManagedJobs {
   private async launchOne(created: DetachedJob, input: ValidSpawn, capture?: CaptureReservation): Promise<void> {
     try {
       const reservation = capture === undefined ? {} : { supervisorNonce: capture.identity.slice('managed:'.length), initialOutputCapBytes: capture.grant.bytes };
-      const connection = await (this.hooks.launch ?? launchSupervisor)({ jobId: created.jobId, jobDirectory: join(this.vsagentDir, 'jobs', created.jobId), executable: input.launchExecutable, args: input.launchArgs, cwd: input.cwd, environment: input.env, supervisorScript: this.hooks.supervisorScript, ...reservation } as SupervisorLaunch & { supervisorNonce?: string; initialOutputCapBytes?: number });
+      const connection = await (this.hooks.launch ?? launchSupervisor)({ jobId: created.jobId, jobDirectory: join(this.stateDir, 'jobs', created.jobId), executable: input.launchExecutable, args: input.launchArgs, cwd: input.cwd, environment: input.env, supervisorScript: this.hooks.supervisorScript, ...reservation } as SupervisorLaunch & { supervisorNonce?: string; initialOutputCapBytes?: number });
       this.live.set(created.jobId, { connection });
       await this.pollOne(created.jobId);
     } catch (error) {

@@ -41,7 +41,7 @@ export interface UnreadInput {
 }
 
 export function readStatePath(env: DaemonEnv): string {
-  return join(env.vsagentDir, READ_STATE_FILE_NAME);
+  return join(env.stateDir, READ_STATE_FILE_NAME);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

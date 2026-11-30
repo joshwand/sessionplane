@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { ClaudeStore } from '../src/store.js';
 import { diffStatOfToolResult } from '../src/diff-stat.js';
 
-const scratchDir = mkdtempSync(join(tmpdir(), 'vsagent-store-diffstat-'));
+const scratchDir = mkdtempSync(join(tmpdir(), 'sessionplane-store-diffstat-'));
 const store = new ClaudeStore({ claudeDir: scratchDir });
 
 afterAll(() => rmSync(scratchDir, { recursive: true, force: true }));

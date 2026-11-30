@@ -12,7 +12,7 @@ const flagPath = (): string => join(claudeDir, 'daemon-auth-status.json');
 const rosterPath = (): string => join(claudeDir, 'daemon', 'roster.json');
 
 beforeEach(() => {
-  claudeDir = mkdtempSync(join(tmpdir(), 'vsagent-auth-'));
+  claudeDir = mkdtempSync(join(tmpdir(), 'sessionplane-auth-'));
   mkdirSync(join(claudeDir, 'daemon'), { recursive: true });
 });
 

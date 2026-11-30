@@ -23,7 +23,7 @@ import type {
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Session } from '@sessionplane/protocol';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-cost-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-cost-'));
 const PROJECT_CWD = join(fixtureRoot, 'repo');
 
 class ScriptedRunner implements Runner {
@@ -75,7 +75,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => new ScriptedRunner(events);
   const info = await server.listen();

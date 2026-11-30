@@ -15,7 +15,7 @@ function git(root: string, ...args: string[]): string {
 }
 
 function fixture() {
-  const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-release-'));
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-release-'));
   temporaryRoots.push(fixtureRoot);
   const root = join(fixtureRoot, 'repo');
   const extension = join(root, 'packages/extension');

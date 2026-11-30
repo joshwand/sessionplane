@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Prefix of the per-launch temporary directory holding an app-server socket. */
-export const SOCKET_DIR_PREFIX = 'vsagent-codex-';
+export const SOCKET_DIR_PREFIX = 'sessionplane-codex-';
 const PIDFILE_NAME = 'server.json';
 /** A directory without a pidfile is only removed once older than this (its launch may be in progress). */
 const UNRECORDED_DIR_MIN_AGE_MS = 60_000;

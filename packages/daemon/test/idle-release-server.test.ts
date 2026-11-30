@@ -85,7 +85,7 @@ async function connect(port: number, token: string) {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('idle runner release', () => {
-  const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-idle-release-'));
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-idle-release-'));
   const claudeDir = join(fixtureRoot, '.claude');
   let server: DaemonServer;
   let port: number;
@@ -111,7 +111,7 @@ describe('idle runner release', () => {
       ].map((line) => JSON.stringify(line)).join('\n') + '\n',
     );
     server = new DaemonServer(
-      { claudeDir, claudeStateFile: join(fixtureRoot, '.claude.json'), vsagentDir: join(fixtureRoot, '.vsagent') },
+      { claudeDir, claudeStateFile: join(fixtureRoot, '.claude.json'), stateDir: join(fixtureRoot, '.sessionplane') },
       undefined,
       { idleReleaseGraceMs: GRACE_MS },
     );

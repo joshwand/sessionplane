@@ -93,7 +93,7 @@ describe('discoverCodexTasks', () => {
     const first = await discoverCodexTasks(root, pages({ data: [thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
     // TaskRegistry's strict schema is also the adapter's identity contract.
     expect(first.observations[0]).toMatchObject({ rootSessionId: root, provider: 'codex', ownerSessionId: root, providerTaskId: 'b', executionId: null });
-    const directory = mkdtempSync(join(tmpdir(), 'vsagent-codex-task-discovery-'));
+    const directory = mkdtempSync(join(tmpdir(), 'sessionplane-codex-task-discovery-'));
     try {
       const registry = new TaskRegistry(taskRegistryPath(directory)); await registry.load();
       const before = await registry.observe(first.observations[0]!);

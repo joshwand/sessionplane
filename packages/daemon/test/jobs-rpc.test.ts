@@ -18,8 +18,8 @@ afterEach(async () => {
 });
 
 async function seed(dir: string) {
-  const registry = new JobRegistry(join(dir, '.vsagent'));
-  const output = new JobOutputStore(join(dir, '.vsagent'));
+  const registry = new JobRegistry(join(dir, '.sessionplane'));
+  const output = new JobOutputStore(join(dir, '.sessionplane'));
   await registry.load(); await output.load();
   const end = await output.append('job-one', 'stdout', Buffer.from('hello'));
   const range = await output.readOutput({ jobId: 'job-one' });
@@ -32,7 +32,7 @@ async function seed(dir: string) {
 }
 
 async function start(dir: string, enabled: boolean, options: ConstructorParameters<typeof DaemonServer>[2] = {}) {
-  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, { ...options, detachedJobsEnabled: enabled });
+  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), stateDir: join(dir, '.sessionplane') }, undefined, { ...options, detachedJobsEnabled: enabled });
   servers.push(server);
   return { server, info: await server.listen() };
 }
@@ -69,13 +69,13 @@ function attachDeliveryTarget(server: DaemonServer, root: string, sessionId: str
 
 describe('detached job read-side RPC', () => {
   it('delivers an exact visible sample without a UI lease, acknowledges by default, and keeps explicit ack:false target state private', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir);
     const { server, info } = await start(dir, true); const canonical = attachDeliveryTarget(server, dir, 'session-a');
     const client = await connect(info.port, info.token);
     const sample = await client.call('jobs.sample', { jobId: 'job-one', instruction: 'Summarize exactly.' });
     expect(sample.result).toMatchObject({ accepted: true, deliveredThrough: initial.end, queued: false, job: { sampling: { sampledCursor: initial.end, lastSampleResult: 'ok' }, output: { unreadBytes: 0 } } });
     expect(canonical.feed.listenerCount).toBe(0); expect(canonical.sends()).toBe(1);
-    expect(canonical.visible[0]).toContain('Instruction:\nSummarize exactly.'); expect(canonical.visible[0]).toContain('hello'); expect(canonical.visible[0]).toMatch(/\[vsagent-delivery:[0-9a-f-]{36}\]$/);
+    expect(canonical.visible[0]).toContain('Instruction:\nSummarize exactly.'); expect(canonical.visible[0]).toContain('hello'); expect(canonical.visible[0]).toMatch(/\[sessionplane-delivery:[0-9a-f-]{36}\]$/);
 
     (server as any).jobSampleAdmissions.clear(); (server as any).globalSampleAdmissions.splice(0); const other = attachDeliveryTarget(server, dir, 'session-b');
     const replay = await client.call('jobs.feedToSession', { jobId: 'job-one', sessionId: 'session-b', ack: false });
@@ -88,7 +88,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('refuses unattached or busy targets without resuming them, sending, or advancing their watermark', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); await seed(dir);
     const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
     const unavailable = await client.call('jobs.sample', { jobId: 'job-one' });
     expect(unavailable.error?.code, JSON.stringify(unavailable)).toBe(-32022);
@@ -100,7 +100,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('classifies an observed store failure discovered after preparation as output unavailable without recording intent or sending', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); await seed(dir);
     const { server, info } = await start(dir, true); const target = attachDeliveryTarget(server, dir, 'session-a'); const state = server as any;
     state.jobRegistry.jobs.get('job-one').job.ownership = 'observed';
     state.jobRegistry.recovered.delete('job-one');
@@ -109,12 +109,12 @@ describe('detached job read-side RPC', () => {
     const client = await connect(info.port, info.token);
     const stale = await client.call('jobs.sample', { jobId: 'job-one' });
     expect(stale.error?.code, JSON.stringify(stale)).toBe(-32020);
-    expect(target.sends()).toBe(0); expect(await (await import('node:fs/promises')).readdir(join(dir, '.vsagent', 'delivery-receipts')).catch(() => [])).toEqual([]);
+    expect(target.sends()).toBe(0); expect(await (await import('node:fs/promises')).readdir(join(dir, '.sessionplane', 'delivery-receipts')).catch(() => [])).toEqual([]);
     await client.close();
   });
 
   it('keeps an accepted delivery successful when metadata is pending and reconciles it after restart without resending', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); await seed(dir);
     const first = await start(dir, true); const target = attachDeliveryTarget(first.server, dir, 'session-a'); const state = first.server as any;
     const recordSampling = state.jobRegistry.recordSampling.bind(state.jobRegistry); state.jobRegistry.recordSampling = async () => { throw new Error('metadata disk fault'); };
     const client = await connect(first.info.port, first.info.token);
@@ -128,7 +128,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('enforces per-job, global, and preparation ceilings while reconciliation does not consume admission', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir); const { server } = await start(dir, true); const state = server as any;
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); await seed(dir); const { server } = await start(dir, true); const state = server as any;
     const release = state.admitJobSample('job-one'); expect(() => state.admitJobSample('job-one')).toThrow(); release();
     for (const id of ['job-a', 'job-b', 'job-c']) { const done = state.admitJobSample(id); done(); }
     expect(() => state.admitJobSample('job-d')).toThrow();
@@ -137,7 +137,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('does not let a delayed old-target sample revert a newly configured canonical target', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir); const { server, info } = await start(dir, true); const a = attachDeliveryTarget(server, dir, 'session-a');
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir); const { server, info } = await start(dir, true); const a = attachDeliveryTarget(server, dir, 'session-a');
     let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; }); const state = server as any; const projection = state.jobOutputProjection.bind(server); let first = true;
     state.jobOutputProjection = async (...args: any[]) => { if (first) { first = false; await gate; } return await projection(...args); };
     const client = await connect(info.port, info.token); const pending = client.call('jobs.sample', { jobId: 'job-one' });
@@ -145,7 +145,7 @@ describe('detached job read-side RPC', () => {
     expect(a.sends()).toBe(1); expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.sampling.targetSessionId).toBe('session-b'); await client.close();
   });
   it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir);
     const { info } = await start(dir, false, { taskTreeEnabled: false }); const client = await connect(info.port, info.token);
     expect((await client.call('daemon.status')).result.capabilities).toEqual({ modelShortlist: { rpcVersion: 1 } });
     expect((await client.call('jobs.list')).error.code).toBe(-32601);
@@ -153,7 +153,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('persists only manual/off sampling and rejects periodic scheduling', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); await seed(dir);
     const { info } = await start(dir, true); const client = await connect(info.port, info.token);
     const manual = await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'manual', targetSessionId: 'session-b' });
     expect(manual.result.job.sampling).toMatchObject({ mode: 'manual', targetSessionId: 'session-b' });
@@ -169,7 +169,7 @@ describe('detached job read-side RPC', () => {
   });
 
   it('reads bounded durable output, acknowledges with a revisioned event, and recovers after restart', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const { start: initial, end } = await seed(dir);
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir); const { start: initial, end } = await seed(dir);
     const first = await start(dir, true); const client = await connect(first.info.port, first.info.token);
     expect((await client.call('daemon.status')).result.capabilities.detachedJobs).toEqual({ rpcVersion: 1, storeVersion: 1 });
     const listed = await client.call('jobs.list', { sessionId: 'session-a' });
@@ -208,8 +208,8 @@ describe('detached job read-side RPC', () => {
   });
 
   it('routes managed output through its surviving supervisor across daemon restart', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-supervised-rpc-')); dirs.push(dir);
-    const home = join(dir, '.vsagent'); const registry = new JobRegistry(home); await registry.load();
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-supervised-rpc-')); dirs.push(dir);
+    const home = join(dir, '.sessionplane'); const registry = new JobRegistry(home); await registry.load();
     await registry.create({ jobId: 'managed-proxy', kind: 'shell', ownership: 'managed', label: 'managed', provenance: { createdBy: 'daemon-recovery', sessionId: 'session-a' }, state: 'running' });
     const supervisor = await launchSupervisor({ jobId: 'managed-proxy', jobDirectory: join(home, 'jobs', 'managed-proxy'), executable: process.execPath, args: ['-e', "process.stdout.write('one\\n'); setTimeout(() => process.stdout.write('two\\n'), 60); setTimeout(() => process.exit(0), 120)"], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     try {
@@ -231,8 +231,8 @@ describe('detached job read-side RPC', () => {
   });
 
   it('fails closed when a durable supervisor marker survives a missing descriptor', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-supervised-marker-')); dirs.push(dir);
-    const home = join(dir, '.vsagent'); const registry = new JobRegistry(home); await registry.load();
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-supervised-marker-')); dirs.push(dir);
+    const home = join(dir, '.sessionplane'); const registry = new JobRegistry(home); await registry.load();
     await registry.create({ jobId: 'marked-proxy', kind: 'shell', ownership: 'managed', label: 'marked', provenance: { createdBy: 'daemon-recovery' }, state: 'running' });
     const supervisor = await launchSupervisor({ jobId: 'marked-proxy', jobDirectory: join(home, 'jobs', 'marked-proxy'), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     try {
@@ -247,8 +247,8 @@ describe('detached job read-side RPC', () => {
   });
 
   it('projects and invalidates output for a valid job without an agent target', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
-    const registry = new JobRegistry(join(dir, '.vsagent')); await registry.load();
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir);
+    const registry = new JobRegistry(join(dir, '.sessionplane')); await registry.load();
     await registry.create({ jobId: 'untargeted', kind: 'watcher', ownership: 'managed', label: 'watch', provenance: { createdBy: 'user' }, state: 'running' });
     const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
     await server.appendDetachedJobOutput('untargeted', 'stderr', Buffer.from('x'));
@@ -259,8 +259,8 @@ describe('detached job read-side RPC', () => {
   });
 
   it('coalesces repeated output appends into one scheduled ten-Hz flush window', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
-    const registry = new JobRegistry(join(dir, '.vsagent')); await registry.load();
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-jobs-rpc-')); dirs.push(dir);
+    const registry = new JobRegistry(join(dir, '.sessionplane')); await registry.load();
     await registry.create({ jobId: 'paced', kind: 'watcher', ownership: 'managed', label: 'paced', provenance: { createdBy: 'user' }, state: 'running' });
     let flush: (() => void) | undefined; let schedules = 0;
     const { server, info } = await start(dir, true, { scheduleJobEventFlush(fn) { schedules++; flush = fn; return undefined; } });

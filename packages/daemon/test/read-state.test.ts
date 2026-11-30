@@ -20,7 +20,7 @@ const now = () => new Date(clock);
 const open = () => ReadStateStore.open(path, now);
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'vsagent-read-state-'));
+  dir = mkdtempSync(join(tmpdir(), 'sessionplane-read-state-'));
   path = join(dir, 'read-state.json');
   clock = SEED;
 });

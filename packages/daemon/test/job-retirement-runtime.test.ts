@@ -26,16 +26,16 @@ async function connect(info: { port: number; token: string }) {
 }
 
 async function seed(home: string, jobId: string) {
-  const registry = new JobRegistry(join(home, '.vsagent')); await registry.load();
+  const registry = new JobRegistry(join(home, '.sessionplane')); await registry.load();
   const job = await registry.create({ jobId, kind: 'adopted-process', ownership: 'observed', label: jobId, provenance: { createdBy: 'user' }, process: { pid: 42, procStart: 'fixture-start', verifiedAt: initial.toISOString() }, state: 'lost' });
-  const output = new JobOutputStore(join(home, '.vsagent')); await output.load(); await output.setTerminal(jobId, initial.toISOString());
-  const resources = new JobResourceRuntime(join(home, '.vsagent'), registry, output, { observedDrain: async () => ({ drained: true, terminalAt: initial.toISOString() }) });
+  const output = new JobOutputStore(join(home, '.sessionplane')); await output.load(); await output.setTerminal(jobId, initial.toISOString());
+  const resources = new JobResourceRuntime(join(home, '.sessionplane'), registry, output, { observedDrain: async () => ({ drained: true, terminalAt: initial.toISOString() }) });
   await resources.initialize();
   return { registry, resources, job };
 }
 
 async function start(home: string) {
-  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), vsagentDir: join(home, '.vsagent') }, undefined, {
+  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), stateDir: join(home, '.sessionplane') }, undefined, {
     detachedJobsEnabled: true, supervisorScript: 'fixture-supervisor', adoptedJobPollMs: 50,
     adoptedJobIdentity: async () => ({ kind: 'matched' as const, identity: { pid: 42, procStart: 'fixture-start', verifiedAt: initial.toISOString() } }),
   });
@@ -45,7 +45,7 @@ async function start(home: string) {
 describe('terminal retirement runtime acceptance', () => {
   it('expires an observed record through the server, releases its grant, broadcasts removal, and never signals the adopted pid', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(initial);
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-retirement-runtime-')); homes.push(home); const seeded = await seed(home, 'expired-observed');
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-retirement-runtime-')); homes.push(home); const seeded = await seed(home, 'expired-observed');
     const before = await seeded.resources.ledger.snapshot(); expect(before.grants).toHaveLength(1);
     const kill = vi.spyOn(process, 'kill'); const { server, info } = await start(home); const client = await connect(info);
     expect((await client.call('jobs.list', { includeTerminal: true })).result.jobs).toEqual([expect.objectContaining({ jobId: seeded.job.jobId, ownership: 'observed' })]);
@@ -59,13 +59,13 @@ describe('terminal retirement runtime acceptance', () => {
 
   it('replays a seeded quarantined coordinator journal at server startup and permits a fresh owner admission', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(initial);
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-retirement-runtime-')); homes.push(home); const seeded = await seed(home, 'quarantined-observed');
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-retirement-runtime-')); homes.push(home); const seeded = await seed(home, 'quarantined-observed');
     const resource = await seeded.resources.retirementResource(seeded.job.jobId); expect(resource).toBeDefined();
     vi.setSystemTime(new Date('2026-01-09T00:00:00.000Z'));
     const intent = await seeded.registry.beginRetirement(seeded.job.jobId);
     await seeded.resources.retireOwner(seeded.job.jobId, resource!);
     await seeded.registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: new Date().toISOString() });
-    const coordinator = join(home, '.vsagent', 'job-retirement-service'); mkdirSync(coordinator, { recursive: true });
+    const coordinator = join(home, '.sessionplane', 'job-retirement-service'); mkdirSync(coordinator, { recursive: true });
     writeFileSync(join(coordinator, `${seeded.job.jobId}.json`), JSON.stringify({ version: 1, jobId: seeded.job.jobId, intent, resource, phase: 'quarantined' }));
     const { server, info } = await start(home); const client = await connect(info);
     expect((await client.call('jobs.list', { includeTerminal: true })).result.jobs).toEqual([]);

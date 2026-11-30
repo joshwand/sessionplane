@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { JobRegistry, JobRegistryError, jobRecordPath } from '../src/job-registry.js';
 
-async function home() { return mkdtemp(join(tmpdir(), 'vsagent-job-registry-')); }
+async function home() { return mkdtemp(join(tmpdir(), 'sessionplane-job-registry-')); }
 async function store(dir?: string, options: ConstructorParameters<typeof JobRegistry>[1] = {}) { const root = dir ?? await home(); const registry = new JobRegistry(root, { daemonBuild: 'test-build', ...options }); await registry.load(); return { dir: root, registry }; }
 const input = (extra: Record<string, unknown> = {}) => ({ jobId: 'job-one', kind: 'shell' as const, ownership: 'managed' as const, label: 'Compile', provenance: { createdBy: 'user' as const, sessionId: 'root' }, ...extra });
 

@@ -35,9 +35,9 @@ const FIXTURE_DIR = join(REPO_ROOT, "packages", "transcript", "test", "fixtures"
 // Scrubbed transcripts; each file holds a single session, whose id and cwd come from its content.
 const FIXTURE_SESSIONS = ["compact-boundary.jsonl", "subagents.jsonl", "compaction-and-patch.jsonl"];
 const SANDBOX_CLAUDE_DIR = `${SANDBOX_HOME}/fixture-claude`;
-// The extension locates daemon.json only under ~/.vsagent and ignores VSAGENT_HOME, so the sandbox home must equal that default.
-const SANDBOX_VSAGENT_HOME = `${SANDBOX_HOME}/.vsagent`;
-const DAEMON_LOG = `${SANDBOX_VSAGENT_HOME}/daemon.log`;
+// The extension locates daemon.json only under ~/.sessionplane and ignores SESSIONPLANE_HOME, so the sandbox home must equal that default.
+const SANDBOX_SESSIONPLANE_HOME = `${SANDBOX_HOME}/.sessionplane`;
+const DAEMON_LOG = `${SANDBOX_SESSIONPLANE_HOME}/daemon.log`;
 
 const mangle = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 const timings = {};
@@ -141,14 +141,14 @@ async function main() {
     sandboxId = sbx.sandboxId;
     const bin = await timed("vscode_install", () => installExtension(sbx, { template: values.template, vsixPath }));
     await sbx.files.write(fixtures);
-    await sbx.commands.run(`mkdir -p ${SANDBOX_VSAGENT_HOME}`);
+    await sbx.commands.run(`mkdir -p ${SANDBOX_SESSIONPLANE_HOME}`);
 
     const ffmpeg = await startRecording(sbx);
     const code = await timed("vscode_launch", () =>
       launchVsCode(sbx, {
         bin,
         flags: electronFlags(),
-        env: { VSAGENT_CLAUDE_DIR: SANDBOX_CLAUDE_DIR, VSAGENT_HOME: SANDBOX_VSAGENT_HOME },
+        env: { SESSIONPLANE_CLAUDE_DIR: SANDBOX_CLAUDE_DIR, SESSIONPLANE_HOME: SANDBOX_SESSIONPLANE_HOME },
       }),
     );
     await revealAgentView(sbx);

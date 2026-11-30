@@ -11,23 +11,23 @@ export interface DaemonEnv {
   claudeDir: string;
   /** CC's big state blob (default ~/.claude.json). */
   claudeStateFile: string;
-  /** Our own state dir (default ~/.vsagent). */
-  vsagentDir: string;
+  /** Our own state dir (default ~/.sessionplane). */
+  stateDir: string;
   /** Codex home. Optional in tests/embedders; resolved production environments enable Codex. */
   codexHome?: string;
 }
 
 export function resolveEnv(env: NodeJS.ProcessEnv = process.env): DaemonEnv {
   const home = homedir();
-  const claudeDir = env['VSAGENT_CLAUDE_DIR'] ?? join(home, '.claude');
-  const claudeStateFile = env['VSAGENT_CLAUDE_STATE_FILE'] ?? join(home, '.claude.json');
-  const vsagentDir = env['VSAGENT_HOME'] ?? join(home, '.vsagent');
-  const codexHome = env['VSAGENT_CODEX_HOME'] ?? env['CODEX_HOME'] ?? join(home, '.codex');
-  return { claudeDir, claudeStateFile, vsagentDir, codexHome };
+  const claudeDir = env['SESSIONPLANE_CLAUDE_DIR'] ?? join(home, '.claude');
+  const claudeStateFile = env['SESSIONPLANE_CLAUDE_STATE_FILE'] ?? join(home, '.claude.json');
+  const stateDir = env['SESSIONPLANE_HOME'] ?? join(home, '.sessionplane');
+  const codexHome = env['SESSIONPLANE_CODEX_HOME'] ?? env['CODEX_HOME'] ?? join(home, '.codex');
+  return { claudeDir, claudeStateFile, stateDir, codexHome };
 }
 
 export function daemonInfoPath(env: DaemonEnv): string {
-  return join(env.vsagentDir, 'daemon.json');
+  return join(env.stateDir, 'daemon.json');
 }
 
 /** Positive-integer env override, for tests that force windowed read paths. */
@@ -39,7 +39,7 @@ export function envInt(name: string, env: NodeJS.ProcessEnv = process.env): numb
 }
 
 /** Env var capping how many bytes of a sidecar transcript are read, newest first. */
-export const SIDECAR_MAX_BYTES_ENV = 'VSAGENT_SIDECAR_MAX_BYTES';
+export const SIDECAR_MAX_BYTES_ENV = 'SESSIONPLANE_SIDECAR_MAX_BYTES';
 
 /**
  * The sidecar byte window, resolved in one place. Every reader of a sidecar

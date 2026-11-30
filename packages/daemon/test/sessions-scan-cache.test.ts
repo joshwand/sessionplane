@@ -16,14 +16,14 @@ import { SessionService } from '../src/sessions.js';
 import type { DaemonEnv } from '../src/env.js';
 import type { SessionMeta, StoreScan } from '@sessionplane/transcript';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-scan-cache-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-scan-cache-'));
 const claudeDir = join(root, '.claude');
 mkdirSync(join(claudeDir, 'projects'), { recursive: true });
 
 const env: DaemonEnv = {
   claudeDir,
   claudeStateFile: join(root, '.claude.json'),
-  vsagentDir: join(root, '.vsagent'),
+  stateDir: join(root, '.sessionplane'),
 };
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));

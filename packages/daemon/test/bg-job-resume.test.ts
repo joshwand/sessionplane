@@ -26,7 +26,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-bg-resume-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-bg-resume-'));
 const claudeDir = join(fixtureRoot, '.claude');
 const SESSION = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const JOB_ID = 'f00dcafe';
@@ -134,7 +134,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new NoopRunner(events);

@@ -12,10 +12,10 @@ removed afterward, while the thread remains in Codex history.
 
 ```sh
 pnpm --filter @sessionplane/daemon build
-VSAGENT_CODEX_LIVE=1 pnpm --filter @sessionplane/daemon test -- test/codex-live.test.ts
+SESSIONPLANE_CODEX_LIVE=1 pnpm --filter @sessionplane/daemon test -- test/codex-live.test.ts
 ```
 
-Optionally set `VSAGENT_CODEX_MODEL` to a model available to the account.
+Optionally set `SESSIONPLANE_CODEX_MODEL` to a model available to the account.
 The default test suite skips this test. A skipped test is not live acceptance.
 The CLI version is printed; never copy authentication or daemon tokens into task
 notes. Missing CLI, signed-out account, network denial, and startup failure are

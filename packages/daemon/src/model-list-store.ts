@@ -21,7 +21,7 @@ type ModelListStoreShape = Partial<Record<AgentProvider, ModelChoice[]>>;
 
 /** File name chosen to read as "the model list cache file" next to daemon.json. */
 export function modelListStorePath(env: DaemonEnv): string {
-  return join(env.vsagentDir, 'model-list-cache.json');
+  return join(env.stateDir, 'model-list-cache.json');
 }
 
 /**

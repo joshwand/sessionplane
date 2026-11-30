@@ -29,7 +29,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-fork-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-fork-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/fork';
 const SESSION = 'aaaaaaaa-1111-2222-3333-444444444444';
@@ -248,7 +248,7 @@ beforeAll(async () => {
     {
       claudeDir: CLAUDE_DIR,
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     },
     undefined,
     { forkFn: fakeFork },
@@ -482,7 +482,7 @@ describe('sessions.fork', () => {
       {
         claudeDir: CLAUDE_DIR,
         claudeStateFile: join(fixtureRoot, '.claude.json'),
-        vsagentDir: join(fixtureRoot, '.vsagent'),
+        stateDir: join(fixtureRoot, '.sessionplane'),
       },
       undefined,
       { forkFn: hidingFork },

@@ -14,7 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { WORKTREE_CACHE_TTL_MS, clearWorktreeCache, locateWorktree } from '../src/worktree.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-wt-detect-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-wt-detect-'));
 
 /** The repository the worktrees below are checkouts of. */
 const REPO = join(fixtureRoot, 'repo');

@@ -104,7 +104,7 @@ describe('model shortlist store', () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
   const tmp = () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-shortlist-store-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-shortlist-store-'));
     roots.push(root);
     return root;
   };
@@ -187,7 +187,7 @@ describe('model shortlist RPCs', () => {
   });
 
   function makeEnv(existingRoot?: string) {
-    const root = existingRoot ?? mkdtempSync(join(tmpdir(), 'vsagent-shortlist-rpc-'));
+    const root = existingRoot ?? mkdtempSync(join(tmpdir(), 'sessionplane-shortlist-rpc-'));
     if (existingRoot === undefined) roots.push(root);
     mkdirSync(root, { recursive: true });
     return {
@@ -195,7 +195,7 @@ describe('model shortlist RPCs', () => {
       env: {
         claudeDir: join(root, '.claude'),
         claudeStateFile: join(root, '.claude.json'),
-        vsagentDir: join(root, '.vsagent'),
+        stateDir: join(root, '.sessionplane'),
       },
     };
   }

@@ -17,7 +17,7 @@ import type { ChainSummary, ChatItem } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-subagent-recovery-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-subagent-recovery-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/recovery';
 const SESSION = 'aaaaaaaa-5555-6666-7777-888888888888';
@@ -26,7 +26,7 @@ const TOOL_USE = 'toolu_long_recovery';
 
 // A long run whose tail-bounded read drops the beginning: same shape as the
 // transcript package's own recovery fixture, sized down so the forced
-// VSAGENT_SIDECAR_MAX_BYTES window below genuinely truncates it.
+// SESSIONPLANE_SIDECAR_MAX_BYTES window below genuinely truncates it.
 const BEGAN_AT = '2026-08-13T00:00:00.000Z';
 const ENDED_AT = '2026-08-13T02:00:00.000Z';
 const RECORDS = 200;
@@ -43,7 +43,7 @@ function line(record: Record<string, unknown>): string {
 beforeAll(async () => {
   // Force the RPC handler's byte cap down for this whole process so the
   // fixture below can stay small while still exercising the truncated path.
-  process.env.VSAGENT_SIDECAR_MAX_BYTES = String(WINDOW_BYTES);
+  process.env.SESSIONPLANE_SIDECAR_MAX_BYTES = String(WINDOW_BYTES);
 
   const projectDir = join(CLAUDE_DIR, 'projects', mangleProjectPath(PROJECT_CWD));
   mkdirSync(projectDir, { recursive: true });
@@ -124,7 +124,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   const info = await server.listen();
   port = info.port;
@@ -132,7 +132,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  delete process.env.VSAGENT_SIDECAR_MAX_BYTES;
+  delete process.env.SESSIONPLANE_SIDECAR_MAX_BYTES;
   await server.close();
   rmSync(fixtureRoot, { recursive: true, force: true });
 });

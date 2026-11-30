@@ -8,7 +8,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-receipts-')); roots.push(root);
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-receipts-')); roots.push(root);
   let cursor = 0; let dispatches = 0; let acks = 0; let prepare: DeliveryPorts['prepare'] = async (_job, session, text) => ({ deliveryId: `d-${dispatches}`, text, dispatch: async () => { dispatches++; return { deliveryId: `d-${dispatches - 1}`, sessionId: session, provider: 'claude', itemId: `i-${dispatches}`, text, observedAt: '2026-01-01T00:00:00.000Z' }; }, dispose() {} });
   const ports: DeliveryPorts = {
     projection: async (jobId) => ({ jobId, start: '0', end: '9', startCursor: '0', endCursor: '9', unreadBytes: 9, retainedBytes: 9, removedUnreadBytes: 0, removedUnread: [], readerCursor: String(cursor) }),
@@ -301,7 +301,7 @@ describe('job delivery receipt coordinator', () => {
     await f.coordinator({ }).deliver(f.request);
     const directory = join(f.root, 'delivery-receipts');
     rmSync(directory, { recursive: true, force: true });
-    const elsewhere = mkdtempSync(join(tmpdir(), 'vsagent-receipt-target-')); roots.push(elsewhere);
+    const elsewhere = mkdtempSync(join(tmpdir(), 'sessionplane-receipt-target-')); roots.push(elsewhere);
     symlinkSync(elsewhere, directory);
     await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
     const second = fixture();

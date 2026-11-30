@@ -175,7 +175,7 @@ describe('pickSessionLocation', () => {
   let root: string;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'vsagent-picker-'));
+    root = mkdtempSync(join(tmpdir(), 'sessionplane-picker-'));
   });
 
   afterEach(() => {

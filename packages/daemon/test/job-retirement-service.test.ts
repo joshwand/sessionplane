@@ -10,7 +10,7 @@ import type { OutputGrant } from '../src/job-output-budget.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'vsagent-retirement-service-')); roots.push(root); let now = new Date('2026-01-01T00:00:00.000Z');
+  const root = await mkdtemp(join(tmpdir(), 'sessionplane-retirement-service-')); roots.push(root); let now = new Date('2026-01-01T00:00:00.000Z');
   const registry = new JobRegistry(root, { now: () => now }); await registry.load();
   await registry.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'expired', provenance: { createdBy: 'user', sessionId: 'root' }, state: 'exited' }); now = new Date('2026-01-09T00:00:00.000Z');
   const grant: OutputGrant = { ownerId: `job:${createHash('sha256').update('expired').digest('hex')}`, identity: 'managed:nonce', bytes: 8, token: '00000000-0000-4000-8000-000000000000', generation: 1 };

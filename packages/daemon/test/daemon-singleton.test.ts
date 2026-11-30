@@ -39,13 +39,13 @@ function launch(home: string): { child: ChildProcess; stderr: () => string } {
   const child = spawn(process.execPath, [bundle], {
     env: {
       PATH: process.env.PATH ?? '',
-      VSAGENT_HOME: home,
-      VSAGENT_CLAUDE_DIR: join(home, 'claude'),
-      VSAGENT_CLAUDE_STATE_FILE: join(home, 'claude.json'),
-      VSAGENT_CODEX_HOME: join(home, 'codex'),
+      SESSIONPLANE_HOME: home,
+      SESSIONPLANE_CLAUDE_DIR: join(home, 'claude'),
+      SESSIONPLANE_CLAUDE_STATE_FILE: join(home, 'claude.json'),
+      SESSIONPLANE_CODEX_HOME: join(home, 'codex'),
       CODEX_HOME: join(home, 'codex'),
-      VSAGENT_CLAUDE_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
-      VSAGENT_CODEX_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
+      SESSIONPLANE_CLAUDE_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
+      SESSIONPLANE_CODEX_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -91,7 +91,7 @@ afterEach(async () => {
 describe('built daemon startup ownership', () => {
   it('keeps one live registered winner across four simultaneous launches and recovers after its crash', async () => {
     expect(existsSync(bundle)).toBe(true);
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-daemon-singleton-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-daemon-singleton-'));
     roots.push(root);
     const home = join(root, 'vsagent');
     const contenders = Array.from({ length: 4 }, () => launch(home));
@@ -128,7 +128,7 @@ describe('built daemon startup ownership', () => {
   }, 30_000);
 
   it('releases startup ownership after publication fails and ignores a recycled unrelated registration pid', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-daemon-startup-failure-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-daemon-startup-failure-'));
     roots.push(root);
     const home = join(root, 'vsagent');
     mkdirSync(home, { recursive: true });

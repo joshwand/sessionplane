@@ -10,7 +10,7 @@ const root = 'root-a';
 function sighting(overrides: Partial<TaskObservation> = {}): TaskObservation {
   return { rootSessionId: root, provider: 'test', ownerSessionId: 'owner', providerTaskId: 'task-a', executionId: 'run-a', summary: { taskId: 'display-a', kind: 'subagent', label: 'A', state: 'running' }, parent: { kind: 'session', sessionId: root }, observation: 'live', control: { canStop: true, canOpenTranscript: true, stopScope: 'task' }, ...overrides };
 }
-async function store(path?: string) { const directory = path ? undefined : await mkdtemp(join(tmpdir(), 'vsagent-task-service-')); const registry = new TaskRegistry(path ?? taskRegistryPath(directory!)); await registry.load(); return registry; }
+async function store(path?: string) { const directory = path ? undefined : await mkdtemp(join(tmpdir(), 'sessionplane-task-service-')); const registry = new TaskRegistry(path ?? taskRegistryPath(directory!)); await registry.load(); return registry; }
 
 describe('TaskService', () => {
   it('maps permission provenance only from an exact cached Claude sidecar identity', async () => {
@@ -26,7 +26,7 @@ describe('TaskService', () => {
 
   it('pages child-before-parent lineage, retains removed ancestors, and rejects stale or cross-target cursors', async () => {
     let now = 10;
-    const directory = await mkdtemp(join(tmpdir(), 'vsagent-task-lineage-'));
+    const directory = await mkdtemp(join(tmpdir(), 'sessionplane-task-lineage-'));
     const registry = new TaskRegistry(taskRegistryPath(directory), { now: () => now, snapshotTtlMs: 5 }); await registry.load();
     const parentIdentity = { provider: 'claude', ownerSessionId: root, providerTaskId: 'parent', executionId: null } as const;
     const child = await registry.observe(sighting({ ...parentIdentity, providerTaskId: 'child', summary: { taskId: 'child', kind: 'subagent', label: 'Child', state: 'running' }, parent: { kind: 'task', rootSessionId: root, identity: parentIdentity }, transcript: { sessionId: root, agentId: 'child' } }));
@@ -122,7 +122,7 @@ describe('TaskService', () => {
   });
 
   it('does not evict a client cursor or write coverage for repeated unchanged refreshes', async () => {
-    let writes = 0; const directory = await mkdtemp(join(tmpdir(), 'vsagent-task-service-noop-'));
+    let writes = 0; const directory = await mkdtemp(join(tmpdir(), 'sessionplane-task-service-noop-'));
     const registry = new TaskRegistry(taskRegistryPath(directory), { persist: async (path, contents) => { writes++; await writeFile(path, contents); } }); await registry.load();
     const service = new TaskService(registry, async () => ({ observations: [sighting(), sighting({ providerTaskId: 'task-b', executionId: 'run-b', summary: { taskId: 'display-b', kind: 'subagent', label: 'B', state: 'running' } })], discoveryComplete: true }));
     const first = await service.list(root, { limit: 1 }); const afterFirst = writes;
@@ -201,7 +201,7 @@ describe('TaskService', () => {
     const failingSource = new TaskService(registry, async () => { throw new Error('source unavailable'); });
     await expect(failingSource.list(root)).rejects.toThrow('source unavailable');
     expect(registry.list(root).discoveryComplete).toBe(false);
-    const bad = new TaskRegistry(taskRegistryPath(await mkdtemp(join(tmpdir(), 'vsagent-task-service-fail-'))), { persist: async () => { throw new Error('disk full'); } }); await bad.load();
+    const bad = new TaskRegistry(taskRegistryPath(await mkdtemp(join(tmpdir(), 'sessionplane-task-service-fail-'))), { persist: async () => { throw new Error('disk full'); } }); await bad.load();
     const failingPersist = new TaskService(bad, async () => ({ observations: [sighting()], discoveryComplete: true }));
     await expect(failingPersist.list(root)).rejects.toThrow('disk full');
   });

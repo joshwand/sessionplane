@@ -143,13 +143,13 @@ async function waitForSwitchToSettle(daemon: DaemonServer, sessionId: string): P
 }
 
 beforeEach(async () => {
-  fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-profile-set-rpc-'));
+  fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-profile-set-rpc-'));
   runners = [];
   runnerCreatedResolvers = [];
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     const runner = new CapturingRunner(events);

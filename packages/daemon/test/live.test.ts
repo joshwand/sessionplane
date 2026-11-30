@@ -4,7 +4,7 @@
 // itself suppresses its stream events, so the in-process shape is untestable
 // here; production shape is what matters anyway.)
 //
-// Opt-in: VSAGENT_LIVE=1 npx vitest run test/live.test.ts
+// Opt-in: SESSIONPLANE_LIVE=1 npx vitest run test/live.test.ts
 // Uses the developer's real ~/.claude and subscription; keeps turns tiny.
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const LIVE = process.env['VSAGENT_LIVE'] === '1';
+const LIVE = process.env['SESSIONPLANE_LIVE'] === '1';
 const describeLive = LIVE ? describe : describe.skip;
 
 const daemonBundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
@@ -31,10 +31,10 @@ let token = '';
 
 describeLive('live SDK runner (production daemon)', () => {
   beforeAll(async () => {
-    workDir = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-live-')));
+    workDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-live-')));
     execFileSync('git', ['init', '-q'], { cwd: workDir });
     sessionId = randomUUID();
-    vsagentHome = mkdtempSync(join(tmpdir(), 'vsagent-live-home-'));
+    vsagentHome = mkdtempSync(join(tmpdir(), 'sessionplane-live-home-'));
     // Seed a real one-turn session with the CLI so we exercise CLI->SDK resume.
     execFileSync(
       'claude',
@@ -42,7 +42,7 @@ describeLive('live SDK runner (production daemon)', () => {
       { cwd: workDir, timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     daemon = spawn(process.execPath, [daemonBundle], {
-      env: { ...process.env, VSAGENT_HOME: vsagentHome },
+      env: { ...process.env, SESSIONPLANE_HOME: vsagentHome },
       stdio: ['ignore', 'inherit', 'inherit'],
     });
     const deadline = Date.now() + 10_000;

@@ -12,7 +12,7 @@ import { DaemonServer } from '../src/server.js';
 import { backupHashForPath } from '../src/file-history.js';
 import type { DaemonEnv } from '../src/env.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-daemon-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-daemon-'));
 const claudeDir = join(fixtureRoot, '.claude');
 const transcriptFixtures = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -75,7 +75,7 @@ beforeAll(async () => {
   const env: DaemonEnv = {
     claudeDir,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   };
   server = new DaemonServer(env);
   const info = await server.listen();

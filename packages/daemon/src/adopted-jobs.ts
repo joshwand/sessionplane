@@ -50,7 +50,7 @@ export class AdoptedJobs {
   private pendingAdoptions = 0;
   private disposed = false;
 
-  constructor(readonly vsagentDir: string, readonly registry: JobRegistry, readonly output: JobOutputStore, private readonly hooks: AdoptedJobsHooks = {}) {
+  constructor(readonly stateDir: string, readonly registry: JobRegistry, readonly output: JobOutputStore, private readonly hooks: AdoptedJobsHooks = {}) {
     this.roots = (hooks.allowedLogRoots ?? []).map((root) => resolve(root));
     this.identity = hooks.identity ?? inspectSameUser;
     this.now = hooks.now ?? (() => new Date());
@@ -161,7 +161,7 @@ export class AdoptedJobs {
       const job = this.registry.get(jobId); if (job && job.stale?.reason !== 'store-error') this.emit(await this.registry.recordLifecycle(jobId, { state: job.state, stale: { since: this.now().toISOString(), reason: 'store-error' } }));
     }
   }
-  private sourcePath(jobId: string) { return join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'); }
+  private sourcePath(jobId: string) { return join(this.stateDir, 'jobs', jobId, 'observed-source.json'); }
   private async readSource(jobId: string): Promise<Source | undefined> {
     const path = this.sourcePath(jobId); try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_192) throw new AdoptedJobError('Observed log source is unsafe.', 'OutputUnavailable'); let raw: unknown; try { raw = JSON.parse(await readFile(path, 'utf8')); } catch { throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); } const source = raw as Source; if (!source || typeof source !== 'object' || source.version !== SOURCE_VERSION || (source.owner !== undefined && (typeof source.owner.identity !== 'string' || !source.owner.identity.startsWith('observed:') || !Number.isInteger(source.owner.pid) || source.owner.pid < 1 || typeof source.owner.procStart !== 'string' || !source.owner.procStart)) || (source.log !== undefined && (!Array.isArray(source.log.roots) || !source.log.roots.every((root) => typeof root === 'string') || typeof source.log.path !== 'string' || !Number.isSafeInteger(source.log.dev) || !Number.isSafeInteger(source.log.ino) || !Number.isSafeInteger(source.log.offset) || source.log.offset < 0))) throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); return source; } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
   }

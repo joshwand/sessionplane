@@ -161,7 +161,7 @@ let resolvedClaudePath: string | null | undefined;
 /** The absolute path `claude` would launch from, or undefined when it is not installed. */
 export function findClaudeExecutable(): string | undefined {
   if (resolvedClaudePath !== undefined) return resolvedClaudePath ?? undefined;
-  const override = process.env['VSAGENT_CLAUDE_EXECUTABLE'];
+  const override = process.env['SESSIONPLANE_CLAUDE_EXECUTABLE'];
   if (override !== undefined && existsSync(override)) {
     resolvedClaudePath = override;
     return override;
@@ -489,7 +489,7 @@ export class ClaudeSdkRunner implements Runner {
   }
 
   private async consume(handle: Query): Promise<void> {
-    const debug = process.env['VSAGENT_DEBUG_RUNNER'] === '1';
+    const debug = process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1';
     try {
       for await (const message of handle) {
         if (debug) {

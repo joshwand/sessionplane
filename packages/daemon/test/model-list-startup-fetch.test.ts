@@ -53,13 +53,13 @@ describe('startup model list fetch', () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
 
-  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; vsagentDir: string; codexHome: string } } {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-model-startup-fetch-'));
+  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; stateDir: string; codexHome: string } } {
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-model-startup-fetch-'));
     roots.push(root);
     const env = {
       claudeDir: join(root, '.claude'),
       claudeStateFile: join(root, '.claude.json'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
       codexHome: join(root, '.codex'),
     };
     return { root, env };
@@ -89,7 +89,7 @@ describe('startup model list fetch', () => {
 
     expect(claudeFetch).toHaveBeenCalledTimes(1);
     expect(codexFetch).toHaveBeenCalledTimes(1);
-    const cachePath = join(env.vsagentDir, 'model-list-cache.json');
+    const cachePath = join(env.stateDir, 'model-list-cache.json');
     const cache = JSON.parse(readFileSync(cachePath, 'utf8'));
     expect(cache.claude).toEqual(CLAUDE_MODELS);
     expect(cache.codex).toEqual(CODEX_MODELS);
@@ -97,9 +97,9 @@ describe('startup model list fetch', () => {
 
   it('with a saved list, does not fetch that provider again', async () => {
     const { env } = makeRoot();
-    mkdirSync(env.vsagentDir, { recursive: true });
+    mkdirSync(env.stateDir, { recursive: true });
     writeFileSync(
-      join(env.vsagentDir, 'model-list-cache.json'),
+      join(env.stateDir, 'model-list-cache.json'),
       JSON.stringify({ claude: CLAUDE_MODELS }),
     );
     const claudeFetch = vi.fn(async () => CLAUDE_MODELS);
@@ -133,7 +133,7 @@ describe('startup model list fetch', () => {
     await waitForModelListWrites(server);
 
     expect(claudeFetch).toHaveBeenCalledTimes(1);
-    const cachePath = join(env.vsagentDir, 'model-list-cache.json');
+    const cachePath = join(env.stateDir, 'model-list-cache.json');
     const cache = existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, 'utf8')) : {};
     expect(cache.claude).toBeUndefined();
     expect(cache.codex).toEqual(CODEX_MODELS);
@@ -155,7 +155,7 @@ describe('startup model list fetch', () => {
     expect(Date.now() - startedAt).toBeLessThan(2000);
     expect(info.port).toBeGreaterThan(0);
 
-    const cachePath = join(env.vsagentDir, 'model-list-cache.json');
+    const cachePath = join(env.stateDir, 'model-list-cache.json');
     expect(existsSync(cachePath)).toBe(false);
   });
 

@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { SessionFeed } from '../src/feed.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-feed-life-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-feed-life-'));
 const SESSION_ID = 'aaaaaaaa-1111-2222-3333-555555555555';
 const transcriptPath = join(fixtureRoot, `${SESSION_ID}.jsonl`);
 

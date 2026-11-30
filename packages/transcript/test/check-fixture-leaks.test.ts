@@ -17,7 +17,7 @@ let rulesPath: string;
 function run(paths: string[], rules = rulesPath) {
   return spawnSync(process.execPath, [script, ...paths], {
     encoding: 'utf8',
-    env: { ...process.env, VSAGENT_IDENTITY_RULES: rules },
+    env: { ...process.env, SESSIONPLANE_IDENTITY_RULES: rules },
   });
 }
 

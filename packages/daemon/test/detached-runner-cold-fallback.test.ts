@@ -29,7 +29,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-detached-cold-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-detached-cold-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/detached';
 const SESSION = 'd1d1d1d1-2222-3333-4444-555555555555';
@@ -43,7 +43,7 @@ let port: number;
 let token: string;
 let sidecarPath: string;
 let lastRunner: FakeRunner | undefined;
-let vsagentDir: string;
+let stateDir: string;
 
 class FakeRunner implements Runner {
   readonly kind = 'fake';
@@ -138,12 +138,12 @@ beforeAll(async () => {
   const settled = new Date(Date.now() - SIDECAR_RUNNING_WINDOW_MS - 60_000);
   utimesSync(sidecarPath, settled, settled);
 
-  vsagentDir = join(fixtureRoot, '.vsagent');
+  stateDir = join(fixtureRoot, '.sessionplane');
   server = new DaemonServer(
     {
       claudeDir: CLAUDE_DIR,
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir,
+      stateDir,
     },
     undefined,
     { waitingRefreshMs: TICK_MS },
@@ -253,7 +253,7 @@ describe('a runner detached by an error', () => {
     // Trigger multiple overlays by requesting session state several times.
     // Each call to overlay() will evaluate the condition, but the logging should
     // happen only once.
-    const logPath = join(vsagentDir, 'daemon.log');
+    const logPath = join(stateDir, 'daemon.log');
     for (let i = 0; i < 5; i++) {
       await client.call('sessions.subscribe', { sessionId: SESSION });
       // Small delay to allow each request to be processed

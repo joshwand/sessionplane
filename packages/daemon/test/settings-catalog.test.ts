@@ -11,7 +11,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); roots.splice(0).forEac
 function server(options: ConstructorParameters<typeof DaemonServer>[2] = {}) {
   const root = mkdtempSync(join(tmpdir(), 'settings-catalog-'));
   roots.push(root);
-  const instance = new DaemonServer({ claudeDir: join(root, 'claude'), claudeStateFile: join(root, 'claude.json'), vsagentDir: root }, undefined, options);
+  const instance = new DaemonServer({ claudeDir: join(root, 'claude'), claudeStateFile: join(root, 'claude.json'), stateDir: root }, undefined, options);
   const internal = instance as unknown as { dispatch(connection: unknown, method: string, params: unknown): Promise<unknown>; modelListWrites: Promise<void> };
   return { call: (method: string, params: unknown) => internal.dispatch({}, method, params), settle: () => internal.modelListWrites };
 }

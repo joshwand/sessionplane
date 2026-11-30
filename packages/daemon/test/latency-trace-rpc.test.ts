@@ -18,7 +18,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-latency-trace-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-latency-trace-'));
 const SESSION = 'eeeeeeee-1111-2222-3333-444444444444';
 
 interface SentTurn {
@@ -83,7 +83,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new CapturingRunner(events);
@@ -130,10 +130,10 @@ async function connect() {
 }
 
 
-const TRACE_ENV = 'VSAGENT_TRACE_LATENCY';
+const TRACE_ENV = 'SESSIONPLANE_TRACE_LATENCY';
 
 function daemonLog(): string {
-  return readFileSync(join(fixtureRoot, '.vsagent', 'daemon.log'), 'utf8');
+  return readFileSync(join(fixtureRoot, '.sessionplane', 'daemon.log'), 'utf8');
 }
 
 describe('sessions.send clientMessageId', () => {
@@ -151,7 +151,7 @@ describe('sessions.send clientMessageId', () => {
     client.close();
   });
 
-  it('logs D1 and D2 with the id when VSAGENT_TRACE_LATENCY=1', async () => {
+  it('logs D1 and D2 with the id when SESSIONPLANE_TRACE_LATENCY=1', async () => {
     process.env[TRACE_ENV] = '1';
     const client = await connect();
     await client.call('sessions.resume', { sessionId: SESSION });

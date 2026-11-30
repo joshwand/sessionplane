@@ -22,7 +22,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-status-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-sidecar-status-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/sidecarstatus';
 const SESSION = 'a9a9a9a9-1111-2222-3333-444444444444';
@@ -127,7 +127,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => new FailingRunner(events);
   const info = await server.listen();

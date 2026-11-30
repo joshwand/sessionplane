@@ -14,8 +14,8 @@ afterEach(async () => {
 });
 
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-message-')); roots.push(root);
-  const server = new DaemonServer({ claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), vsagentDir: join(root, '.vsagent') }); servers.push(server);
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-message-')); roots.push(root);
+  const server = new DaemonServer({ claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), stateDir: join(root, '.sessionplane') }); servers.push(server);
   let listeners: { onAppend(item: ChatItem): void; onReplace(item: ChatItem): void }[] = [];
   let disposed = false;
   const feed = {

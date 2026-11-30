@@ -8,7 +8,7 @@ import { MAX_INLINE_IMAGE_BYTES, readImageAsDataUri } from '../src/image-reader.
 
 let dir: string;
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'vsagent-image-'));
+  dir = await mkdtemp(join(tmpdir(), 'sessionplane-image-'));
 });
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });

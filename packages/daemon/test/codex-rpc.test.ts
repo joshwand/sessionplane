@@ -126,7 +126,7 @@ afterEach(async () => {
 
 describe('Codex RPC integration', () => {
   it('creates, lists, resumes, and sends with the Codex catalog and runner', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-rpc-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-codex-rpc-'));
     roots.push(root);
     const session: Session = {
       sessionId: 'codex-thread-1',
@@ -152,7 +152,7 @@ describe('Codex RPC integration', () => {
     const server = new DaemonServer({
       claudeDir: join(root, '.claude'),
       claudeStateFile: join(root, '.claude.json'),
-      vsagentDir: join(root, '.vsagent'),
+      stateDir: join(root, '.sessionplane'),
     }, undefined, { codexCatalog: catalog });
     servers.push(server);
     const codexRunners: FakeCodexRunner[] = [];
@@ -270,10 +270,10 @@ describe('Codex RPC integration', () => {
   });
 
   it('rejects native commands for detached and non-Codex sessions without invoking a runner', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-command-rejections-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-codex-command-rejections-'));
     roots.push(root);
     const server = new DaemonServer({
-      claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), vsagentDir: join(root, '.vsagent'),
+      claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), stateDir: join(root, '.sessionplane'),
     }, undefined, { codexCatalog: null });
     servers.push(server);
     const internal = server as unknown as { findSessionAnywhere(id: string): Promise<Session | undefined> };
@@ -298,11 +298,11 @@ describe('Codex RPC integration', () => {
 
 describe('Codex feature RPC routes', () => {
   it('pages, searches, lists profiles, marks settings inapplicable and rejects documents', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-features-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-codex-features-'));
     roots.push(root);
     const session: Session = {sessionId:'features',provider:'codex',project:{rootPath:root,name:'test'},title:'Test',status:'done',liveness:'cold',lastActivityAt:new Date().toISOString(),transcriptPath:'codex:features'};
     const catalog = {close(){},async getAvailability(){return {state:'available'};},async listSessions(){return [session];},async findSession(id:string){return id===session.sessionId?session:undefined;}} as unknown as CodexCatalog;
-    const server = new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),vsagentDir:join(root,'.vsagent')},undefined,{codexCatalog:catalog});
+    const server = new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),stateDir:join(root,'.sessionplane')},undefined,{codexCatalog:catalog});
     servers.push(server);
     const methods: string[] = [];
     (server as unknown as {requestCodex(method:string,p:unknown):Promise<unknown>}).requestCodex = async(method,p) => {
@@ -325,8 +325,8 @@ describe('Codex feature RPC routes', () => {
 
 describe('Codex lifecycle and partial search', () => {
   it('publishes removal after retiring a runner and preserves Claude search on Codex failure', async () => {
-    const root=mkdtempSync(join(tmpdir(),'vsagent-codex-removal-')); roots.push(root);
-    const server=new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),vsagentDir:join(root,'.vsagent')},undefined,{codexCatalog:null}); servers.push(server);
+    const root=mkdtempSync(join(tmpdir(),'sessionplane-codex-removal-')); roots.push(root);
+    const server=new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),stateDir:join(root,'.sessionplane')},undefined,{codexCatalog:null}); servers.push(server);
     const internal=server as unknown as {requestCodex():Promise<unknown>;onCodexRemoved(id:string):void;runners:Map<string,Runner>;runnerEpoch:Map<string,number>;connections:Set<{socket:WebSocket}>};
     let codexSearchCalls = 0;
     internal.requestCodex=async()=>{codexSearchCalls++;throw new Error('signed out');};

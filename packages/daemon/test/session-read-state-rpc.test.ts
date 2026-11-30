@@ -12,9 +12,9 @@ import type { Session } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-read-rpc-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-read-rpc-'));
 const claudeDir = join(fixtureRoot, '.claude');
-const vsagentDir = join(fixtureRoot, '.vsagent');
+const stateDir = join(fixtureRoot, '.sessionplane');
 const PROJECT_CWD = '/Users/test/readstate';
 const projectDir = join(claudeDir, 'projects', '-Users-test-readstate');
 const ONE_DAY_MS = 86_400_000;
@@ -58,7 +58,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir,
+    stateDir,
     codexHome: undefined,
   });
   const info = await server.listen();
@@ -130,7 +130,7 @@ describe('session read state over RPC', () => {
         (e) => e.method === 'session.updated' && (e.params['session'] as Session).sessionId === newId && (e.params['session'] as Session).unread === false,
       ),
     );
-    const persisted = JSON.parse(readFileSync(join(vsagentDir, 'read-state.json'), 'utf8'));
+    const persisted = JSON.parse(readFileSync(join(stateDir, 'read-state.json'), 'utf8'));
     expect(persisted.sessions[newId].readAt).toBeDefined();
 
     // Mark unread flips an old session and republishes it.
@@ -147,7 +147,7 @@ describe('session read state over RPC', () => {
     unlinkSync(newPath);
     server.sessions.invalidate();
     await client.call<Session[]>('sessions.list');
-    const pruned = JSON.parse(readFileSync(join(vsagentDir, 'read-state.json'), 'utf8'));
+    const pruned = JSON.parse(readFileSync(join(stateDir, 'read-state.json'), 'utf8'));
     expect(pruned.sessions[newId]).toBeUndefined();
     expect(pruned.sessions[oldId]).toBeDefined();
     client.close();

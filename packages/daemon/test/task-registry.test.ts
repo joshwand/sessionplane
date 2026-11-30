@@ -14,7 +14,7 @@ function observation(overrides: Partial<TaskObservation> = {}): TaskObservation 
   };
 }
 async function registry(options: ConstructorParameters<typeof TaskRegistry>[1] = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'vsagent-task-registry-'));
+  const dir = await mkdtemp(join(tmpdir(), 'sessionplane-task-registry-'));
   const result = new TaskRegistry(taskRegistryPath(dir), options);
   await result.load();
   return result;

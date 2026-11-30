@@ -22,7 +22,7 @@ import type {
 } from '../src/runners/runner.js';
 import type { UserContentBlock } from '../src/attachments.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-runner-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-runner-'));
 const SESSION = 'cccccccc-1111-2222-3333-444444444444';
 
 class FakeRunner implements Runner {
@@ -143,7 +143,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new FakeRunner(events);
@@ -777,7 +777,7 @@ describe('model and context RPC plumbing', () => {
     modelServer = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     });
     modelServer.runnerFactory = (events) => {
       modelRunner = new FakeRunner(events);

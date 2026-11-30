@@ -13,7 +13,7 @@ import { mangleProjectPath } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 
-const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-search-rpc-')));
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-search-rpc-')));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 
 const ALPHA = join(fixtureRoot, 'alpha');
@@ -68,7 +68,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   const info = await server.listen();
   port = info.port;

@@ -16,9 +16,9 @@ afterEach(async () => {
 
 /** Starts a daemon and returns the capabilities its daemon.status advertises. */
 async function capabilitiesFor(options: ConstructorParameters<typeof DaemonServer>[2] = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'vsagent-detached-default-'));
+  const dir = mkdtempSync(join(tmpdir(), 'sessionplane-detached-default-'));
   dirs.push(dir);
-  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, options);
+  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), stateDir: join(dir, '.sessionplane') }, undefined, options);
   servers.push(server);
   const info = await server.listen();
   const socket = new WebSocket(`ws://127.0.0.1:${info.port}/rpc?token=${info.token}`);

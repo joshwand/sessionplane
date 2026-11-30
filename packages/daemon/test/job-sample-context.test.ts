@@ -75,7 +75,7 @@ describe('job sample context', () => {
     expect(result.truncation).toBe(true); expect(result.text).toContain('label\\x0Anext'); expect(result.text).toContain('\\x01'); expect(result.text).not.toMatch(/\u0001/);
   });
   it('keeps real head and tail chunks within the complete delivery limit', async () => {
-    const home = await temp('vsagent-sample-context-'); const output = new JobOutputStore(home); await output.load();
+    const home = await temp('sessionplane-sample-context-'); const output = new JobOutputStore(home); await output.load();
     const nl = String.fromCharCode(10);
     await output.append('job', 'stdout', Buffer.from(`start${nl}${'x'.repeat(180_000)}${nl}end${nl}`));
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
@@ -85,7 +85,7 @@ describe('job sample context', () => {
   });
   // These integration fixtures write multi-chunk retained output before sampling it.
   it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
-    const home = await temp('vsagent-sample-context-gap-'); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
+    const home = await temp('sessionplane-sample-context-gap-'); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
     await output.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await output.append('job', 'stdout', Buffer.from('tail'));
     const real = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
     await expect(real.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
@@ -93,7 +93,7 @@ describe('job sample context', () => {
     await expect(logicalGap.builder.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
   }, 30_000);
   it('samples a dense real log with one head and one tail read inside the complete delivery budget', async () => {
-    const home = await temp('vsagent-sample-context-dense-'); const output = new JobOutputStore(home); await output.load();
+    const home = await temp('sessionplane-sample-context-dense-'); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from(`HEAD\n${'middle\n'.repeat(149_000)}TAIL\n`));
     let headCalls = 0; let tailCalls = 0;
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: async (request) => { headCalls++; return output.readOutput(request); }, readOutputTail: async (request) => { tailCalls++; return output.readOutputTail(request); } });
@@ -102,7 +102,7 @@ describe('job sample context', () => {
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   }, 30_000);
   it('stops at a pending UTF-8 boundary and reports that actual delivered cursor', async () => {
-    const home = await temp('vsagent-sample-context-utf8-'); const output = new JobOutputStore(home); await output.load();
+    const home = await temp('sessionplane-sample-context-utf8-'); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from('safe\n')); await output.append('job', 'stdout', Buffer.from([0xf0, 0x9f]));
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
     const result = await builder.build({ job, instruction: 'inspect' });

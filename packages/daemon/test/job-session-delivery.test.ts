@@ -18,7 +18,7 @@ describe('job session observable delivery', () => {
     f.setRunner(baseRunner((text) => { sent = text; f.emit({ kind: 'user', id: 'receipt', text }); }));
     const prepared = await f.delivery.prepare('hello');
     await expect(prepared.dispatch()).resolves.toMatchObject({ deliveryId: prepared.deliveryId, sessionId: 'target', provider: 'claude', itemId: 'receipt', text: sent });
-    expect(sent).toContain(`[vsagent-delivery:${prepared.deliveryId}]`); expect(f.released()).toBe(1); expect(f.listener()).toBeUndefined();
+    expect(sent).toContain(`[sessionplane-delivery:${prepared.deliveryId}]`); expect(f.released()).toBe(1); expect(f.listener()).toBeUndefined();
   });
 
   it('ignores assistant echoes and wrong user text', async () => {

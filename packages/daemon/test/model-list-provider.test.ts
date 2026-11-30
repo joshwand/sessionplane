@@ -137,15 +137,15 @@ describe('per-provider model list', () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
 
-  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; vsagentDir: string } } {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-model-provider-'));
+  function makeRoot(): { root: string; env: { claudeDir: string; claudeStateFile: string; stateDir: string } } {
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-model-provider-'));
     roots.push(root);
     return {
       root,
       env: {
         claudeDir: join(root, '.claude'),
         claudeStateFile: join(root, '.claude.json'),
-        vsagentDir: join(root, '.vsagent'),
+        stateDir: join(root, '.sessionplane'),
       },
     };
   }
@@ -252,7 +252,7 @@ describe('per-provider model list', () => {
     client1.close();
     await first.close();
 
-    // A fresh DaemonServer instance over the same vsagentDir simulates a
+    // A fresh DaemonServer instance over the same stateDir simulates a
     // daemon restart: no runner has ever attached to this instance.
     const secondCatalog = fakeCodexCatalog(codexSession);
     const second = new DaemonServer(env, undefined, { codexCatalog: secondCatalog });

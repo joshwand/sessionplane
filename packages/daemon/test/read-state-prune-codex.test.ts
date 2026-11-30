@@ -13,12 +13,12 @@ import type { Session } from '@sessionplane/protocol';
 import type { CodexCatalog } from '../src/codex-catalog.js';
 import { DaemonServer } from '../src/server.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-read-prune-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-read-prune-'));
 const projectDir = join(root, '.claude', 'projects', '-Users-test-prune');
-const vsagentDir = join(root, '.vsagent');
+const stateDir = join(root, '.sessionplane');
 const CLAUDE_ID = 'bbbbbbbb-0000-0000-0000-000000000001';
 const CODEX_ID = 'codex-thread-1';
-const STATE_FILE = join(vsagentDir, 'read-state.json');
+const STATE_FILE = join(stateDir, 'read-state.json');
 
 const codexSession: Session = {
   sessionId: CODEX_ID,
@@ -68,7 +68,7 @@ beforeAll(async () => {
     },
   } as unknown as CodexCatalog;
   server = new DaemonServer(
-    { claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), vsagentDir, codexHome: undefined },
+    { claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), stateDir, codexHome: undefined },
     undefined,
     { codexCatalog: catalog },
   );

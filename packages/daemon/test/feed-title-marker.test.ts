@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { SessionFeed } from '../src/feed.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-feed-title-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-feed-title-'));
 const SESSION_ID = 'bbbbbbbb-1111-2222-3333-555555555555';
 let fileCounter = 0;
 

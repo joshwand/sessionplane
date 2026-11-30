@@ -149,7 +149,7 @@ export class JobOutputStore {
   readonly maxIndexEntries: number;
   private readonly scopedJobId: string | undefined;
   constructor(
-    readonly vsagentDir: string,
+    readonly stateDir: string,
     private readonly options: JobOutputStoreOptions = {},
   ) {
     if (options.jobId !== undefined) validJob(options.jobId);
@@ -173,7 +173,7 @@ export class JobOutputStore {
   async load() {
     return this.serial(async () => {
       if (this.loaded) return this.discoverLoaded();
-      await safeDirectory(join(this.vsagentDir, 'jobs'), true);
+      await safeDirectory(join(this.stateDir, 'jobs'), true);
       for (const id of await this.discoverIds()) {
         const disk = this.disk(id);
         await disk.load();
@@ -632,7 +632,7 @@ export class JobOutputStore {
       throw new JobOutputStoreError('Output store does not own this job.', 'Unavailable');
     let disk = this.disks.get(id);
     if (!disk) {
-      disk = JobOutputDisk.forJob(this.vsagentDir, id);
+      disk = JobOutputDisk.forJob(this.stateDir, id);
       this.disks.set(id, disk);
     }
     return disk;
@@ -650,7 +650,7 @@ export class JobOutputStore {
     }
   }
   private async discoverIds() {
-    const root = join(this.vsagentDir, 'jobs');
+    const root = join(this.stateDir, 'jobs');
     const names = await readdir(root);
     const ids: string[] = [];
     for (const id of names) {
@@ -673,10 +673,10 @@ export class JobOutputStore {
     return [...this.disks.values()].reduce((n, disk) => n + disk.snapshot().physicalEnd, 0);
   }
   private readersPath(id: string) {
-    return join(jobOutputDirectory(this.vsagentDir, id), 'readers.json');
+    return join(jobOutputDirectory(this.stateDir, id), 'readers.json');
   }
   private statePath(id: string) {
-    return join(jobOutputDirectory(this.vsagentDir, id), 'output-state.json');
+    return join(jobOutputDirectory(this.stateDir, id), 'output-state.json');
   }
   private async readReaders(id: string): Promise<Readers> {
     return this.readJson(

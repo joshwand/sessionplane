@@ -240,13 +240,13 @@ async function advanceUntilSettled<T>(pending: Promise<T>): Promise<T> {
 }
 
 beforeEach(async () => {
-  fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-fallback-rpc-'));
+  fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-fallback-rpc-'));
   runners = [];
   runnerCreatedResolvers = [];
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     const runner = new CapturingRunner(events);
@@ -353,7 +353,7 @@ describe('provider fallback chain over RPC', () => {
       profile: PRIMARY,
       profileSecret: PRIMARY_SECRET,
       profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
-      env: { VSAGENT_FALLBACK_ENV: 'session-sentinel' },
+      env: { SESSIONPLANE_FALLBACK_ENV: 'session-sentinel' },
     });
     expect(runners).toHaveLength(1);
     expect(runners[0]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(PRIMARY_SECRET);
@@ -367,7 +367,7 @@ describe('provider fallback chain over RPC', () => {
     await fallbackRunner.waitForSendCount(1);
     expect(runners).toHaveLength(2);
     expect(fallbackRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
-    expect(fallbackRunner.startedWith?.profile?.env['VSAGENT_FALLBACK_ENV']).toBe('session-sentinel');
+    expect(fallbackRunner.startedWith?.profile?.env['SESSIONPLANE_FALLBACK_ENV']).toBe('session-sentinel');
     expect(fallbackRunner.startedWith?.model).toBe('fallback/opus');
     expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
 
@@ -1304,7 +1304,7 @@ describe('provider fallback chain over RPC', () => {
 
     // The artifact itself, not a description of it: read the file the switch
     // above wrote and check both what it has and what it must never have.
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     const onDisk = readFileSync(storePath, 'utf8');
     expect(onDisk).not.toContain(PRIMARY_SECRET);
     expect(onDisk).not.toContain(FALLBACK_SECRET);
@@ -1322,7 +1322,7 @@ describe('provider fallback chain over RPC', () => {
     const restarted = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     });
     await restarted.listen();
     try {
@@ -1369,7 +1369,7 @@ describe('provider fallback chain over RPC', () => {
     // real timer ticks, bounded so a genuine regression fails instead of
     // hanging. existsSync alone is not enough: writeFile is not atomic, and
     // under a full-suite run this test can otherwise observe the file mid-write.
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     let onDisk = '';
     for (let i = 0; i < 40; i++) {
       if (existsSync(storePath)) {
@@ -1398,7 +1398,7 @@ describe('provider fallback chain over RPC', () => {
     const restarted = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     });
     await restarted.listen();
     try {
@@ -1485,7 +1485,7 @@ describe('provider fallback chain over RPC', () => {
         }),
     );
 
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     let onDisk = '';
     for (let i = 0; i < 40; i++) {
       if (existsSync(storePath)) {
@@ -1512,7 +1512,7 @@ describe('provider fallback chain over RPC', () => {
     const restarted = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     });
     const restartedInfo = await restarted.listen();
     try {
@@ -1568,7 +1568,7 @@ describe('provider fallback chain over RPC', () => {
         else if (entry.isFile()) filesToScan.push(full);
       }
     };
-    walk(join(fixtureRoot, '.vsagent'));
+    walk(join(fixtureRoot, '.sessionplane'));
     expect(filesToScan.length).toBeGreaterThan(0);
     for (const file of filesToScan) {
       const contents = readFileSync(file, 'utf8');
@@ -1601,7 +1601,7 @@ describe('provider fallback chain over RPC', () => {
     client.close();
     await server.close();
 
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     const parsed = JSON.parse(readFileSync(storePath, 'utf8')) as Record<
       string,
       { activeProfileId: string; profileHistory: { profileId: string }[] }
@@ -1612,7 +1612,7 @@ describe('provider fallback chain over RPC', () => {
     const restarted = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     });
     await restarted.listen();
     try {
@@ -1647,7 +1647,7 @@ describe('provider fallback chain over RPC', () => {
     await waitForSwitchToSettle(server, session.sessionId);
     client.close();
 
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     const parsed = JSON.parse(readFileSync(storePath, 'utf8')) as Record<string, unknown>;
     expect(parsed[session.sessionId]).toBeUndefined();
     expect(parsed['fallback-thread-9']).toBeDefined();

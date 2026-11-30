@@ -32,7 +32,7 @@ export const IDLE_CHECK_INTERVAL_MS = 60_000;
  * transcript the next time a client calls sessions.resume. starting/running
  * runners are never subject to this ceiling: they block idle exit for as long
  * as they run. Defaults to the old blanket idle cap (4 hours);
- * env-overridable via VSAGENT_NEEDS_INPUT_HOLD_MS like IDLE_EXIT_MS.
+ * env-overridable via SESSIONPLANE_NEEDS_INPUT_HOLD_MS like IDLE_EXIT_MS.
  */
 export const NEEDS_INPUT_HOLD_MS = 4 * 60 * 60 * 1000;
 
@@ -83,9 +83,9 @@ export class IdleGovernor {
   constructor(options: IdleGovernorOptions) {
     this.getWorkState = options.getWorkState;
     this.onExit = options.onExit;
-    this.idleExitMs = options.idleExitMs ?? envInt('VSAGENT_IDLE_EXIT_MS') ?? IDLE_EXIT_MS;
+    this.idleExitMs = options.idleExitMs ?? envInt('SESSIONPLANE_IDLE_EXIT_MS') ?? IDLE_EXIT_MS;
     this.needsInputHoldMs =
-      options.needsInputHoldMs ?? envInt('VSAGENT_NEEDS_INPUT_HOLD_MS') ?? NEEDS_INPUT_HOLD_MS;
+      options.needsInputHoldMs ?? envInt('SESSIONPLANE_NEEDS_INPUT_HOLD_MS') ?? NEEDS_INPUT_HOLD_MS;
     this.checkIntervalMs = options.checkIntervalMs ?? IDLE_CHECK_INTERVAL_MS;
     this.now = options.now ?? Date.now;
   }

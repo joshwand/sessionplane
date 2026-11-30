@@ -1,11 +1,11 @@
 // Opt-in Enter-to-visible latency tracing. Every trace log line shape lives
 // here so the instrumentation is easy to find and remove. Disabled unless
-// VSAGENT_TRACE_LATENCY=1 in the daemon's environment.
+// SESSIONPLANE_TRACE_LATENCY=1 in the daemon's environment.
 
 import { log } from './log.js';
 
 /** Environment variable that enables latency tracing. */
-export const LATENCY_TRACE_ENV = 'VSAGENT_TRACE_LATENCY';
+export const LATENCY_TRACE_ENV = 'SESSIONPLANE_TRACE_LATENCY';
 
 /** How a transcript watcher callback was triggered. */
 export type TraceTriggerSource = 'watch' | 'poll';
