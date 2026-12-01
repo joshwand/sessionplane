@@ -16,6 +16,8 @@
     "release:patch": "node scripts/release.mjs patch",
     "release:minor": "node scripts/release.mjs minor",
     "release:major": "node scripts/release.mjs major",
+    "screenshots:sessions": "node --env-file=$HOME/.apikeys scripts/screenshots/demo-sessions.mjs",
+    "test:screenshots": "vitest run scripts/screenshots",
     "verify-cloud": "node --env-file=$HOME/.apikeys scripts/verify-cloud/run.mjs",
     "test:verify-run": "vitest run --config scripts/verify-cloud/vitest.config.ts",
     "verify-cloud:attach": "node scripts/verify-cloud/attach.mjs",
