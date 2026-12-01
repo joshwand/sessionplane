@@ -14,7 +14,8 @@ import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
 import {
   CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
   LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
-  SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS,
+  SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS, EDITOR_SELECTOR, DIFF_CARD_SELECTOR, CHAT_SESSION_TITLE, COMMAND_PALETTE_KEY,
+  SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
 
@@ -139,15 +140,64 @@ async function widenSidebar(page) {
   console.log(`Sidebar width ${Math.round(box.width)} -> ${Math.round((await page.locator(SIDEBAR_SELECTOR).boundingBox()).width)}`);
 }
 
+// Runs a command-palette command by its title.
+async function runCommand(page, title) {
+  await page.keyboard.press(COMMAND_PALETTE_KEY);
+  await sleep(POLL_MS);
+  await page.keyboard.type(title);
+  await sleep(POLL_MS * 2);
+  await page.keyboard.press('Enter');
+  await sleep(POLL_MS * 2);
+}
+
+async function clearNotifications(page) {
+  for (const title of CLEAR_NOTIFICATION_COMMANDS) await runCommand(page, title);
+}
+
+// Polls every frame with `probe` (a promise that rejects when the content is absent) until one passes.
+async function waitForFrame(page, probe, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const frame of page.frames()) {
+      if (await probe(frame).then(() => true, () => false)) return frame;
+    }
+  }
+  throw new Error('No frame matched before the timeout');
+}
+
 // Each step takes ctx = {page, layout, sidebarFrame} and writes its own shot named after the step.
 const STEPS = [
   {
     name: 'sidebar',
     async run({ page, layout, sidebarFrame }) {
-      await widenSidebar(page);
       await sleep(SETTLE_MS);
       await page.locator(SIDEBAR_SELECTOR).screenshot({ path: shotPath(layout, 'sidebar') });
       console.log(`Sidebar frame text:\n${(await sidebarFrame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
+    },
+  },
+  {
+    name: 'chat',
+    async run({ page, layout, sidebarFrame }) {
+      await sidebarFrame.getByText(CHAT_SESSION_TITLE).click();
+      const frame = await waitForFrame(page, (f) => f.locator(DIFF_CARD_SELECTOR).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
+      await frame.locator(DIFF_CARD_SELECTOR).first().locator('summary .edit-path').click();
+      await frame.locator(`${DIFF_CARD_SELECTOR}[open] .diff`).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+      await frame.evaluate(() => {
+        for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
+      });
+      await clearNotifications(page);
+      await sleep(SETTLE_MS);
+      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'chat') });
+    },
+  },
+  {
+    name: 'settings',
+    async run({ page, layout }) {
+      await runCommand(page, SETTINGS_COMMAND_TITLE);
+      await waitForFrame(page, (f) => f.getByText(SETTINGS_MARKER_TEXT).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
+      await clearNotifications(page);
+      await sleep(SETTLE_MS);
+      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'settings') });
     },
   },
 ];
@@ -178,6 +228,8 @@ async function main() {
     const selected = await tab.evaluate((el) => el.closest('.action-item')?.classList.contains('checked'));
     if (!selected || !(await page.locator(SIDEBAR_SELECTOR).isVisible())) await tab.click();
     await page.locator(SIDEBAR_SELECTOR).waitFor({ state: 'visible', timeout: LAUNCH_TIMEOUT_MS });
+    await runCommand(page, CLOSE_SECONDARY_BAR_COMMAND_TITLE);
+    await widenSidebar(page);
     const ctx = { page, layout };
     ctx.sidebarFrame = await findSidebarFrame(page).catch(async (err) => {
       await page.screenshot({ path: shotPath(layout, 'debug') });

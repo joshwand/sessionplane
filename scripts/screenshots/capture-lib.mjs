@@ -20,7 +20,16 @@ export const SETTLE_MS = 1_500;
 export const SIDEBAR_WIDTH = 520;
 export const SASH_SELECTOR = '.monaco-workbench .monaco-sash.vertical';
 export const STEP_TIMEOUT_MS = 30_000;
-export const SHOT_NAMES = ['sidebar', 'chat', 'settings'];
+export const EDITOR_SELECTOR = '#workbench\\.parts\\.editor';
+// Webview DOM classes from the chat panel's diff cards (a <details> element, open once expanded).
+export const DIFF_CARD_SELECTOR = 'details.diff-card';
+// Session title in the word-stats demo project: a transcript with Read calls and an Edit diff.
+export const CHAT_SESSION_TITLE = 'Count_words punctuation stripping';
+export const COMMAND_PALETTE_KEY = 'Meta+Shift+P';
+export const SETTINGS_COMMAND_TITLE = 'SessionPlane: Open Settings';
+export const SETTINGS_MARKER_TEXT = 'Providers';
+export const CLOSE_SECONDARY_BAR_COMMAND_TITLE = 'View: Close Secondary Side Bar';
+export const CLEAR_NOTIFICATION_COMMANDS = ['Notifications: Hide Notification Toasts', 'Notifications: Clear All Notifications'];
 export const SHOT_EXTENSION = '.png';
 export const DAEMON_STATE_DIR = '.sessionplane';
 export const DAEMON_FILE = 'daemon.json';
