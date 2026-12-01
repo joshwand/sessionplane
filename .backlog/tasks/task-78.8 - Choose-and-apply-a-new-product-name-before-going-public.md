@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-12-01T06:33:42Z'
+updated_date: '2026-12-01T19:49:10Z'
 labels: []
 dependencies: []
 references:
@@ -93,6 +93,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-3b agent] Review fixes: scope table (machine/window/resource) skips incompatible writes; pass flag not recorded after a real failure; Extension Host runner uses temp HOME plus --use-mock-keychain and tightened kill check. DaemonClient config is read per request, no import-before-connect needed.
 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 3b merged to main (worktree-agent-a38a2a46e0fe0f497 at 5b2d8c8). Review blocker fixed before merge: the Extension Host runner used the real home because DaemonClient ignores SESSIONPLANE_HOME (TASK-152); it now runs VS Code with a temp HOME plus --use-mock-keychain. The first temp-HOME runs (without the flag) raised a macOS 'Keychain Not Found' dialog, which the user cancelled; an orchestrator run with the flag, watched by the user, showed no keychain dialog. ~/.sessionplane confirmed absent after all runs. Orchestrator full suite on the branch: 85/75/259/1195/1349 (+5 skipped)/770, no failures; Extension Host test exit 0. Agent saw one unexplained 'did not record all three scopes' failure that then passed three times; the assertion now prints the flags. Memory: systemArchitecture.md gains a Legacy settings import paragraph. Next: step 5 (user-facing text and docs, plus SessionOrigin 'vsagent' to 'sessionplane').
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 5 merged to main: 5b (worktree-agent-aff261ef71ff139bb at f00baf0, docs/scripts/.github/spikes text, verify-cloud VSIX and screenshot names) and 5a (worktree-agent-a049d9bc7ce15a54b at 35d3265, packages text, log lines, markdownDescriptions, Codex clientInfo, SessionOrigin 'vsagent' -> 'sessionplane'; the origin value is computed at publish time and never persisted). Orchestrator checks: 5a every changed line is a pure name swap; build passes; counts identical to main (85/75/259/1195/1349+5/770). 5b diff read in full; relative links resolve. No conflicts between the two. AGENTS.md retitled on main. User decisions: both LICENSE files use 'SessionPlane contributors'; rename the E2B template vsagent-verify to sessionplane-verify and rebuild it; rename the webview harness mock project to a neutral demo name. These three go to a follow-up brief (5c). Remaining intentional vsagent references: GitHub repo URLs (step 6), legacy migration code and tests, transcript scrub logic matching the literal name, recorded fixtures.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

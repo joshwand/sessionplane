@@ -1,4 +1,4 @@
-# vsagent working agreements
+# SessionPlane working agreements
 
 This file is the canonical instruction source for all executors, including Claude Code
 and Codex. CLAUDE.md imports it; keep shared workflows and executor adaptations here
