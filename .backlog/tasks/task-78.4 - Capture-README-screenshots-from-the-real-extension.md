@@ -1,11 +1,11 @@
 ---
 id: TASK-78.4
 title: Capture README screenshots from the real extension
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
-created_date: '2026-11-11 18:21'
-updated_date: '2026-11-25 02:20'
+created_date: '2026-11-11T18:21:00Z'
+updated_date: '2026-12-01T21:01:10Z'
 labels: []
 dependencies:
   - TASK-78.3
@@ -33,3 +33,17 @@ The repo has no images. Public readers need to see the sidebar and chat UI. Scre
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-01T21:01:10Z
+
+---
+
+executor: claude
+session: bd367283-2052-4d8e-860e-cea2082be935
+starting: split into a scripted screenshot pipeline (Playwright Electron, scratch HOME, cached haiku sessions, live re-record on request) per user decisions
+
+---
+<!-- COMMENTS:END -->
