@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:01:05Z'
-updated_date: '2026-12-01T21:34:55Z'
+updated_date: '2026-12-01T21:42:06Z'
 labels: []
 dependencies:
   - TASK-78.4.2
@@ -33,6 +33,12 @@ Covers the remaining README shots. By default the shots render cached sessions; 
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 - [ ] #3 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[bd367283-2052-4d8e-860e-cea2082be935] Slice 1 by subagent on worktree-agent-a2749d498a1c07228 (4ed0cc8, c15ef86): capture.mjs runs named STEPS (sidebar, chat, settings) in one launch, --only and --skip-build flags, sidebar sash dragged 300->520px, Copilot secondary sidebar and toasts dismissed in setup. Orchestrator verified: 14/14 scripts/screenshots tests pass; reviewed sidebar.png (titles untruncated), chat.png (word-stats session, Read rows + expanded wordstats.py diff), settings.png (built-in provider defaults, nothing personal); no scratch processes left. Finding: cached sessions render tool rows and diffs like live ones, so default runs stay free. Side finding: chat webview drops angle-bracket text in prompts ("done <number>" renders as "done "). Remaining: permission card, background dock, live flag. Not yet merged into task-78.4-screenshots.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

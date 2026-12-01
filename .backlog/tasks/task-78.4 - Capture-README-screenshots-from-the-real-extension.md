@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T18:21:00Z'
-updated_date: '2026-12-01T21:01:10Z'
+updated_date: '2026-12-01T21:15:59Z'
 labels: []
 dependencies:
   - TASK-78.3
@@ -33,6 +33,12 @@ The repo has no images. Public readers need to see the sidebar and chat UI. Scre
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[bd367283-2052-4d8e-860e-cea2082be935] Integration rule from the user: subtask code merges into branch task-78.4-screenshots; that branch merges into main only when all subtasks are complete. TASK-78.4.1 merged to main (2adef2b) before this rule.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
