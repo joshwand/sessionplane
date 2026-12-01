@@ -136,11 +136,13 @@ export function selectSteps(steps, only) {
   return steps.filter((s) => only.includes(s.name));
 }
 
-/** Parses `--only a,b` / `--only=a,b`, `--skip-build` and `--live` from argv. */
+/** Parses `--only a,b` / `--only=a,b`, `--skip-build` and `--live` from argv, ignoring a bare `--`. */
 export function parseCaptureArgs(argv) {
   const out = { only: [], skipBuild: false, live: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    // pnpm forwards the `--` separator from `pnpm <script> -- <args>`.
+    if (a === '--') continue;
     if (a === '--skip-build') out.skipBuild = true;
     else if (a === '--live') out.live = true;
     else if (a === '--only') out.only = (argv[++i] ?? '').split(',').filter(Boolean);

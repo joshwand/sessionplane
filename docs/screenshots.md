@@ -22,7 +22,7 @@ pnpm screenshots:capture:live
 
 ## Cost
 
-Capturing is free. Recording demo sessions and `--live` call the Anthropic API with Haiku; each costs a few cents.
+Capturing is free. Recording demo sessions and `--live` call the Anthropic API with Haiku; recording all seven demo sessions cost about $0.013, and a live run is one short session.
 
 ## Output
 
