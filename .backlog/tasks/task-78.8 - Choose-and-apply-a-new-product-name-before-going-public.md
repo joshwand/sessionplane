@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-12-01T20:08:44Z'
+updated_date: '2026-12-01T20:10:29Z'
 labels: []
 dependencies: []
 references:
@@ -97,6 +97,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 5 merged to main: 5b (worktree-agent-aff261ef71ff139bb at f00baf0, docs/scripts/.github/spikes text, verify-cloud VSIX and screenshot names) and 5a (worktree-agent-a049d9bc7ce15a54b at 35d3265, packages text, log lines, markdownDescriptions, Codex clientInfo, SessionOrigin 'vsagent' -> 'sessionplane'; the origin value is computed at publish time and never persisted). Orchestrator checks: 5a every changed line is a pure name swap; build passes; counts identical to main (85/75/259/1195/1349+5/770). 5b diff read in full; relative links resolve. No conflicts between the two. AGENTS.md retitled on main. User decisions: both LICENSE files use 'SessionPlane contributors'; rename the E2B template vsagent-verify to sessionplane-verify and rebuild it; rename the webview harness mock project to a neutral demo name. These three go to a follow-up brief (5c). Remaining intentional vsagent references: GitHub repo URLs (step 6), legacy migration code and tests, transcript scrub logic matching the literal name, recorded fixtures.
 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 6 done. 6a merged (repository URLs -> joshwand/sessionplane); 6b memory pass committed on main as 290161a (22 files, design renamed to sessionplane-plan.md). User renamed the GitHub repo; origin set to git@github.com:joshwand/sessionplane.git and reachable (local main not pushed). Old E2B template vsagent-verify deleted; sessionplane-verify is the only template. Orchestrator full run on main: build passes; 85/75/259/1195/1349 (+5 skipped)/770, no failures; sessionplane-0.5.0.vsix packaged (2.3 MB). User uninstalled joshwand.vsagent, installed the VSIX and reported success. Verified on the machine: ~/.vsagent is gone and ~/.sessionplane holds the migrated state (read-state, task-registry, model-shortlist, profile-fallback-history, jobs); the running daemon (pid 53737) is joshwand.sessionplane-0.5.0/dist/daemon.mjs; user settings.json now has sessionplane.codex.defaultModel, sessionplane.defaultPermissionMode and sessionplane.providerProfiles alongside the old vsagent.* entries; joshwand.vsagent is listed in VS Code's .obsolete. Remaining intentional vsagent references: migration code and tests, transcript scrub logic, spikes/agent-host/probe.mjs clientInfo, historical memory/backlog records.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] User registered sessionplane.sh (2026-12-01). Not yet referenced anywhere in the repo (no homepage field, README link or site).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
