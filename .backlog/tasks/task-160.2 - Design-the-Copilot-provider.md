@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:52Z'
-updated_date: '2026-12-01T21:18:51Z'
+updated_date: '2026-12-01T21:24:43Z'
 labels:
   - copilot
   - design
@@ -37,6 +37,12 @@ Turns the spike findings into a provider design and the implementation breakdown
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[321db12a-5262-4555-9b1f-dfcc05a218e5] Opus planning agent drafted the design; orchestrator saved it to _memory/knowledgeBase/designs/copilot-provider.md (status proposed) and indexed it. Awaiting adversarial review and user approval before creating implementation subtasks.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
