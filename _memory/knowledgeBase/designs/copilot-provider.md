@@ -1,6 +1,8 @@
 # Copilot provider
 
-Status: approved 2026-12-01 (TASK-160.2); implementation not started. Evidence: the TASK-160.1 spike
+Status: approved 2026-12-01 (TASK-160.2). Subtask 1 (TASK-160.3: flag, SDK wrapper,
+pool, bundling) is implemented on an unmerged branch awaiting review; no Copilot code is
+on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -28,8 +30,10 @@ hidden or explain why they are absent.
 3. **Built-in GitHub MCP server.** On by default, controlled by
    `sessionplane.copilot.githubMcpServer` (default true). When false, the runner
    passes the server name in `disabledMcpServers` [T, session config, exact names].
-   The server's registered name is assumed to be `github-mcp-server` [A] and is
-   confirmed in slice 1. `githubMcpToolConfig` only tunes toolsets, it cannot
+   The server's registered name is assumed to be `github-mcp-server` [A]. Subtask 1
+   could not confirm it: `session.rpc.mcp.list()` returns no servers after
+   `createSession` until a message is sent, so confirming it moves to subtask 2,
+   which sends messages. `githubMcpToolConfig` only tunes toolsets, it cannot
    disable the server.
 4. **Telemetry.** The runtime's OpenTelemetry output is kept off. `TelemetryConfig`
    (`CopilotClientOptions.telemetry`) has no off switch: it only sets exporter
@@ -129,8 +133,18 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   and client-level token or `useLoggedInUser`. Runner, feed, catalog and model-list
   leases share entries; the last lease closing stops the client after a short
   linger; daemon shutdown stops all.
-- **Telemetry.** Decision 4: the pool builds client options with an empty
-  `telemetry` config and a scrubbed environment.
+- **Telemetry.** Decision 4: the pool builds client options with
+  `telemetry: { captureContent: false }` and an environment with `OTEL_*` and
+  `COPILOT_OTEL_*` removed. The SDK refuses `connection.env` and
+  `CopilotClientOptions.env` together, so the pool sets only the client-level `env`.
+- **Auth.** With no token, default logged-in-user auth reports
+  `authType: "gh-cli"` and a `login` from `getAuthStatus()`, even with a fresh
+  temporary `baseDirectory` [V].
+- **Feature flag.** The extension adds `SESSIONPLANE_COPILOT=1` to the daemon's
+  environment at spawn time when `sessionplane.copilot.enabled` is true. A running
+  daemon keeps the environment it started with, so changing the setting takes
+  effect at the next daemon start. With the flag off, `models.list` and
+  `commands.list` reject `copilot` and `capabilities.copilotProvider` is absent.
 - **Memory.** Each runtime is about 184 MB on disk and a similar order in memory
   [A]. One runtime per credential key means a profile with its own token costs one
   more runtime. The last lease closing stops the client after a linger of 60 s [A],
@@ -163,11 +177,22 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   1. the `sessionplane.copilot.runtimePath` setting;
   2. a runtime downloaded on demand into extension global storage, pinned by version
      and sha256 from the platform package's npm tarball (decision 1);
-  3. a development fallback via `require.resolve` from `packages/daemon/node_modules`.
-- **Bundling.** The SDK must survive the daemon's esbuild bundle: its koffi FFI
-  loading, dynamic imports and `import.meta.url` lookups. If it does not, the SDK
-  stays an external, copied package. Opening a session from `dist/daemon.mjs` is an
-  acceptance item of the first slice.
+  3. a development fallback (`resolveBundledRuntimePath`). pnpm does not expose the
+     platform package (a transitive optional dependency) from
+     `packages/daemon/node_modules`, so the fallback resolves it relative to the SDK's
+     own entry point and uses `<package>/prebuilds/<platform>-<arch>/copilot-runtime`
+     (`.exe` on Windows) [V on darwin-arm64]. It works only where the SDK's
+     `node_modules` exist, which excludes an installed VSIX.
+- **Bundling.** The SDK bundles into the daemon with no externals, and a pool built
+  with the daemon's esbuild options started a runtime and created a session [V]. Two
+  constraints: the daemon bundles' `require` banner imports `createRequire` under an
+  alias, because the bundled SDK imports `createRequire` itself and a second
+  top-level binding fails to parse; and koffi is bundled but never loaded, because
+  only in-process hosting uses it (its install script is disabled in
+  `pnpm-workspace.yaml` `allowBuilds`). The daemon build writes `dist/daemon.js`;
+  the extension build copies it to its own `dist/daemon.mjs`. Starting the bundled
+  daemon and opening a Copilot session through RPC first becomes possible in
+  subtask 2.
 - **Distribution risks.** macOS Gatekeeper and signing for a downloaded executable
   (quarantine attribute, notarisation of the binary); download size and time on first
   use, with progress and a resumable download; integrity failure handling (refuse to
@@ -394,6 +419,8 @@ Other risks:
 - **Distribution.** Decision 1 fixes on-demand download; the risks are bundling,
   Gatekeeper and download size (section 3).
 - **Package rename** to `@microsoft/copilot-sdk`: pin versions, isolate the import.
+  VS Code's own Copilot already runs its runtime from
+  `@microsoft/copilot-sdk-darwin-arm64`, so the rename is under way.
 - **Concurrent writers** in the shared store with no known lock. Subtask 10 is an
   approval gate; it finds what the CLI writes while active (`workspace.yaml`, lock
   files, the runtime's `sessions.open`).
