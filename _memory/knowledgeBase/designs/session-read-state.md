@@ -4,12 +4,12 @@ Status: approved and implemented (TASK-10). Visual and interactive acceptance in
 VS Code window is outstanding.
 
 Read state tells the user which sessions have produced something they have not
-yet looked at. It is vsagent-owned state, independent of session status, pin,
+yet looked at. It is SessionPlane-owned state, independent of session status, pin,
 archive and search/filter state.
 
 ## Decisions
 
-- **Owner:** the daemon. State persists under the vsagent home so every VS Code
+- **Owner:** the daemon. State persists under the SessionPlane home so every VS Code
   window and future web/mobile clients see the same answer. The extension never
   stores read state of its own.
 - **What makes a session unread:** only attention-worthy activity, meaning a turn
@@ -54,7 +54,7 @@ exist in the listing are pruned.
   Absent means an older daemon; clients render nothing rather than guessing.
 - `sessions.markRead { sessionIds: string[]; read: boolean }` updates the store
   atomically and republishes `session.updated` for each changed session.
-- Persistence: a versioned JSON file in the vsagent home written atomically.
+- Persistence: a versioned JSON file in the SessionPlane home written atomically.
 
 ## Presentation
 
@@ -70,7 +70,7 @@ exist in the listing are pruned.
 ## Owners
 
 - `protocol`: `Session.unread`, `sessions.markRead`.
-- `daemon`: `read-state.ts` (`ReadStateStore`, `read-state.json` in the vsagent home).
+- `daemon`: `read-state.ts` (`ReadStateStore`, `read-state.json` in the SessionPlane home).
 - `daemon`: unread stamped in `DaemonServer.decorate()`; pruning on a full
   `sessions.list` skips providers whose listing was incomplete in that call
   (`SessionService.listSessions(projectPath, reportIncomplete)`), so a failed Codex
@@ -79,7 +79,7 @@ exist in the listing are pruned.
   its panel is visible, the window is focused and the latest session is unread;
   sidebar `setRead` messages and native menu commands go through `markSessionsRead`.
   Native commands: `sessionplane.markSessionRead`/`markSessionUnread` (row, via the
-  `vsagentReadState` context key), `sessionplane.markProjectSessionsRead` (group header),
+  `sessionplaneReadState` context key), `sessionplane.markProjectSessionsRead` (group header),
   `sessionplane.markAllSessionsRead` (overflow, gated by `sessionplane.hasUnread`). The overflow
   command covers every session the host holds, including archived and filtered-out
   ones; the inline toolbar button covers visible rows only.

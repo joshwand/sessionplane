@@ -14,7 +14,7 @@ VS Code extension ── authenticated loopback WS JSON-RPC ── daemon
                                                                 ├─ per-job supervisor processes
                                                                 └─ observed user processes (no control)
 Claude-owned history: ~/.claude (read-only to our store)
-vsagent metadata, task/job state and logs: ~/.sessionplane (SESSIONPLANE_HOME override)
+SessionPlane metadata, task/job state and logs: ~/.sessionplane (SESSIONPLANE_HOME override)
 ```
 
 The six workspace packages separate protocol, transcript IO, shared session-view
@@ -44,7 +44,7 @@ logic, daemon, VS Code host, and webview rendering. See [repo structure](repoStr
 
 **Live session titles:** Claude titles come from transcript `custom-title`, `ai-title` and `summary` lines (store precedence custom-title > ai-title > summary > first prompt). A live SessionFeed reports newly appended title lines through `onTitleMarker`; the server debounces per session, invalidates the session cache and republishes `session.updated`, which updates the panel tab title and the sidebar row. Only sessions with an open feed (an open tab) update live; others pick up the title on the next listing. Codex titles publish from `thread/name/updated` notifications.
 
-**Session read state:** the daemon owns per-session read/unread state in `read-state.json` under the vsagent home (`ReadStateStore`, seeded on first creation so existing history starts read). It stamps `Session.unread` on every published session: unread once a turn has ended or the session entered needs-input after the read watermark, or after an explicit mark-unread. `sessions.markRead` updates the store and republishes the sessions. Chat panels visible in a focused window mark their session read; the sidebar renders the dot, counts and actions from `Session.unread` and keeps no state of its own. Archive, pin and filters never touch it. See [session read state](../knowledgeBase/designs/session-read-state.md).
+**Session read state:** the daemon owns per-session read/unread state in `read-state.json` under the SessionPlane home (`ReadStateStore`, seeded on first creation so existing history starts read). It stamps `Session.unread` on every published session: unread once a turn has ended or the session entered needs-input after the read watermark, or after an explicit mark-unread. `sessions.markRead` updates the store and republishes the sessions. Chat panels visible in a focused window mark their session read; the sidebar renders the dot, counts and actions from `Session.unread` and keeps no state of its own. Archive, pin and filters never touch it. See [session read state](../knowledgeBase/designs/session-read-state.md).
 
 **Session listing cost:** `ClaudeStore.scanAllSessions` reads a bounded head and tail of each transcript, and caches each result per path while the file's size and mtime are unchanged, so an unchanged transcript costs one stat per scan. Entries are evicted when a successful directory listing no longer shows the file. The daemon's `SessionService` adds a 5 s TTL cache over the whole listing; with that per-file cache, an expired TTL triggers a stat sweep, not a re-read of every transcript.
 

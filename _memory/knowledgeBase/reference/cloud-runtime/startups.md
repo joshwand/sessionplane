@@ -64,7 +64,7 @@ Sources: https://upstash.com/blog/ai-agent-sandbox-providers-compared-2026 (2026
 ### Others
 Northflank is cheapest and offers BYOC and GPU but resume does not restore memory and had a disclosed security incident (page undated: https://northflank.com/blog/best-code-execution-sandbox-for-ai-agents). Cloudflare sandboxes sleep at 10 min idle and need Worker mediation (https://developers.cloudflare.com/sandbox/). AWS Lambda MicroVMs: https://dev.to/aws-builders/introducing-lambda-microvms-isolated-stateful-sandboxes-for-running-untrusted-code-on-aws-5chf, https://theburningmonk.com/2026/06/what-you-need-to-know-about-lambda-microvms.
 
-## Open questions for the vsagent use case
+## Open questions for the SessionPlane use case
 - Process survival across idle: E2B, Blaxel, Tensorlake, Morph, CodeSandbox and Daytona VMs keep processes; Sprites keep them only while warm. Vercel, Modal, Northflank restart from disk, so the supervisor must restart `claude`/`codex app-server` and resume the session from its on-disk transcript. Both CLIs persist session history, so this is likely acceptable; confirm.
 - Outbound network: all fetched products allow general egress by default; Freestyle and Cloudflare/Sprites can restrict. Verify allow-by-domain for api.anthropic.com, api.openai.com, git hosts, and registries before choosing a locked-down mode.
 - Inbound attach: Sprites (URL + exec), E2B (exec + ports), Vercel (up to 15 ports), Modal (tunnels). See the SSH/Tailscale table below.

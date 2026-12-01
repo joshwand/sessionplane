@@ -1,6 +1,6 @@
 # Project Scope
 
-[The product plan](../knowledgeBase/designs/vsagent-plan.md)
+[The product plan](../knowledgeBase/designs/sessionplane-plan.md)
 defines architectural constraints; component designs define feature scope. Backlog is the execution/status source of truth.
 
 **Established architecture:** a local daemon owns provider runners; the VS Code

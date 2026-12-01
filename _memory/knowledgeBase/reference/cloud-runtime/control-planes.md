@@ -2,13 +2,13 @@
 
 Scope: the layer above compute (provision/suspend/resume sandboxes, run Claude Code / Codex, remote control from phone/web). Compute products are in startups.md and conventional.md and are not repeated.
 
-Method: GitHub stars, last push, latest release and license come from the GitHub API on 2026-11-01 (V = vendor repo or docs fetched directly). Pricing for commercial products without an official page fetched is from third-party aggregators and is marked (3P); treat as approximate. No source cited is older than 6 months unless flagged "OLD". Classes: (a) adoptable under vsagent, (b) reference design, (c) competitor/overlap only.
+Method: GitHub stars, last push, latest release and license come from the GitHub API on 2026-11-01 (V = vendor repo or docs fetched directly). Pricing for commercial products without an official page fetched is from third-party aggregators and is marked (3P); treat as approximate. No source cited is older than 6 months unless flagged "OLD". Classes: (a) adoptable under SessionPlane, (b) reference design, (c) competitor/overlap only.
 
 ## 1. Headline findings
 
-1. Anthropic now ships the control plane for our exact agent. Claude Code "cloud sessions" (claude.ai/code + Claude mobile app) run on Anthropic VMs, or on a customer "self-hosted environment" (runner process on own infra, public beta, Team/Enterprise only, V). Claude Managed Agents "self-hosted sandboxes" (API beta) let a worker on any sandbox provider (E2B, Fly Sprites, Modal, Vercel, Daytona, Blaxel, Cloudflare, Namespace, GKE Agent Sandbox, AWS Lambda MicroVMs) execute tool calls (V). Neither hosts our own daemon/supervisor: Anthropic's control plane owns the session and its event stream, and vsagent's webview would be replaced by Anthropic's clients.
-2. Claude Code Remote Control (V) is the lowest-effort phone control: a local `claude remote-control` server (up to 32 sessions, worktree spawn) makes outbound-only HTTPS calls to Anthropic; claude.ai/code and the Claude iOS/Android app drive it. Works on Pro/Max/Ultra/Team/Enterprise, not API keys. It can run on any always-on machine or cloud VM. It bypasses vsagent's supervisor.
-3. The closest open protocol match to vsagent's architecture is Microsoft's Agent Host Protocol (AHP) in VS Code: a host process (local, SSH, dev tunnel, `code agent host --github-environment`) owns Claude (via Claude Agent SDK) and Codex harnesses, speaks JSON-RPC over WebSocket with snapshot-plus-action sync (V). It requires the host machine to stay running; it has no suspend/resume story. This is the strongest (b) and a possible interface target.
+1. Anthropic now ships the control plane for our exact agent. Claude Code "cloud sessions" (claude.ai/code + Claude mobile app) run on Anthropic VMs, or on a customer "self-hosted environment" (runner process on own infra, public beta, Team/Enterprise only, V). Claude Managed Agents "self-hosted sandboxes" (API beta) let a worker on any sandbox provider (E2B, Fly Sprites, Modal, Vercel, Daytona, Blaxel, Cloudflare, Namespace, GKE Agent Sandbox, AWS Lambda MicroVMs) execute tool calls (V). Neither hosts our own daemon/supervisor: Anthropic's control plane owns the session and its event stream, and SessionPlane's webview would be replaced by Anthropic's clients.
+2. Claude Code Remote Control (V) is the lowest-effort phone control: a local `claude remote-control` server (up to 32 sessions, worktree spawn) makes outbound-only HTTPS calls to Anthropic; claude.ai/code and the Claude iOS/Android app drive it. Works on Pro/Max/Ultra/Team/Enterprise, not API keys. It can run on any always-on machine or cloud VM. It bypasses SessionPlane's supervisor.
+3. The closest open protocol match to SessionPlane's architecture is Microsoft's Agent Host Protocol (AHP) in VS Code: a host process (local, SSH, dev tunnel, `code agent host --github-environment`) owns Claude (via Claude Agent SDK) and Codex harnesses, speaks JSON-RPC over WebSocket with snapshot-plus-action sync (V). It requires the host machine to stay running; it has no suspend/resume story. This is the strongest (b) and a possible interface target.
 4. OpenHands "Agent Canvas" (V) is the closest open-source overlap: self-hosted control center that runs OpenHands, Claude Code, Codex, Gemini, OpenCode or any ACP agent on local, Docker, VM, or cloud backends.
 5. Happy and T3 Code are the existing open-source phone clients for agents running on a machine you own. Both assume the host stays up. Neither handles suspend/resume.
 6. Nobody offers a turnkey "suspend VM between turns, resume with the supervisor and agent session state intact, with a phone UI" for a user-owned daemon. Closest pieces: E2B runtime (memory+process snapshots, self-hostable Firecracker), microsandbox (local snapshot/restore), Claude self-hosted runner (`--release-idle-session-min`, session resumes on a fresh runner via transcript stored at Anthropic).
@@ -94,11 +94,11 @@ Not covered within the budget (unverified): Claude Code Remote Control plan limi
 
 ## 4. Classification
 
-(a) Adopt under vsagent:
+(a) Adopt under SessionPlane:
 - Claude Remote Control as an optional phone UI for a Claude session on a cloud VM, if bypassing the supervisor is acceptable.
 - E2B runtime (memory+process snapshots, self-hostable) or microsandbox (local) as the suspend/resume compute layer; Fly Sprites / Vercel Sandbox from startups.md as hosted equivalents.
 - Claude self-hosted runner (only if on Team/Enterprise) or Managed Agents self-hosted worker, as an Anthropic-native option for Claude-only sessions.
-- Happy or T3 Code as a ready phone client if vsagent exposes a compatible host (Happy accepts ACP agents).
+- Happy or T3 Code as a ready phone client if SessionPlane exposes a compatible host (Happy accepts ACP agents).
 - Coder as a workspace control plane if we want Terraform-managed VMs.
 
 (b) Reference designs: AHP (snapshot plus action sync, reconnect), Claude runner lease/release-idle pattern, Cursor/Warp worker pools, Terragon OSS, OpenHands Agent Canvas, opencode OpenAPI server, T3 Connect relay, Happy E2E relay.

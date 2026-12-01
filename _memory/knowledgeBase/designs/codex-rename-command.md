@@ -25,7 +25,7 @@ a chat item in the original conversation or resumes a detached session.
 The additive `sessions.command` variant carries `command: 'rename'` and optional `name`.
 The daemon validates the arguments and attached idle Codex target. The runner
 owns the app-server request `thread/name/set` with its authoritative thread ID.
-The provider owns persisted names; vsagent does not edit Codex history files.
+The provider owns persisted names; SessionPlane does not edit Codex history files.
 
 Codex session projections prefer `thread.name` over the first preview line.
 The native `thread/name/updated` notification carries `threadName`, and title

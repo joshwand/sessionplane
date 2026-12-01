@@ -1,7 +1,7 @@
 # Cloud verification runs
 
 Status: usable from the Mac and from GitHub Actions in fixture mode. The spike (TASK-149.1), the
-`vsagent-verify` template (TASK-149.2), the computer-use MCP server
+`sessionplane-verify` template (TASK-149.2), the computer-use MCP server
 (TASK-149.3) and the run script with host-side driver (TASK-149.4) are built and
 verified in live sandboxes, and the GitHub Actions workflow (TASK-149.7) passed a
 dispatched run. Evidence is written into Backlog tasks (TASK-149.8). Not built: PR-triggered
@@ -85,19 +85,19 @@ budget to limit the exposure.
 
 - VS Code 1.105.1 (linux-x64 tarball from `update.code.visualstudio.com`) runs
   under the E2B desktop at 1600x900 with no extra libraries. The VSIX installs
-  with `code --install-extension`, and the vsagent view renders.
+  with `code --install-extension`, and the SessionPlane view renders.
 - The view is revealed by opening the command palette through xdotool and
   running "View: Show Agent Sessions".
 - Recording: `ffmpeg -f x11grab` (libx264, ultrafast, yuv420p, 15 fps) produces
   a valid MP4 when stopped with SIGINT inside the sandbox.
 - Sidebar text is legible at 1600x900. The Codex toast "codex app-server exited
   (1)" is expected when the provider executables are `/usr/bin/false`.
-- Spike options: `--template NAME|stock` (default `vsagent-verify`),
+- Spike options: `--template NAME|stock` (default `sessionplane-verify`),
   `--drop-flag FLAG` (repeatable), `--quick` (skips the recording wait).
 
 ## Template (TASK-149.2)
 
-- `scripts/verify-cloud/template/` defines `vsagent-verify`, which extends the
+- `scripts/verify-cloud/template/` defines `sessionplane-verify`, which extends the
   E2B `desktop` template with VS Code 1.105.1 at `/opt/vscode` (`code` on PATH),
   Node 22, pnpm 10.12.1 and `@anthropic-ai/claude-code` 2.1.332, on 4 CPU and
   8 GB. Build with `pnpm verify-cloud:template`. No credentials, VSIX or MCP
@@ -147,7 +147,7 @@ budget to limit the exposure.
 - `scripts/verify-cloud/run.mjs` (`pnpm verify-cloud`, run with
   `node --env-file="$HOME/.apikeys"` or exported `E2B_API_KEY`) takes
   `--checklist FILE` (one item per line, `#` comments skipped), `--vsix`
-  (default: build from the checkout), `--template` (default `vsagent-verify`),
+  (default: build from the checkout), `--template` (default `sessionplane-verify`),
   `--model` (default `sonnet`) and `--max-turns` (default 60). `--live` exits
   with a not-implemented message until TASK-149.5. `sandbox.mjs` holds the
   sandbox and VS Code lifecycle shared with `spike.mjs`; `run-lib.mjs` holds the
@@ -278,7 +278,7 @@ budget to limit the exposure.
   path is unchanged.
 - Measured medians from a Mac: screenshot 1.04 s, click 0.39 s (two round
   trips), type 0.16 s, key 0.15 s. Model latency dominates an agent loop.
-- `host-live-check.mjs` proved the path in a `vsagent-verify` sandbox.
+- `host-live-check.mjs` proved the path in a `sessionplane-verify` sandbox.
 - The host entry files are not covered by the repo's typecheck; esbuild
   bundles them.
 

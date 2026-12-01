@@ -7,7 +7,7 @@ settings and credentials; it does not edit CLI-owned configuration.
 
 ## Complete settings surface
 
-The custom window covers every vsagent-owned setting, including settings currently
+The custom window covers every SessionPlane-owned setting, including settings currently
 available only through native Settings or JSON. It does not edit the Claude or Codex
 CLI configuration files. Existing persistence, scope resolution and launch behavior
 remain authoritative.
@@ -113,8 +113,8 @@ A user can choose a provider, paste an API key, select a model, and save. Adding
 environment secret requires only a variable name and its value. Common setup does
 not require JSON or manually named secret references.
 
-One **vsagent Settings** editor tab contains **Session defaults**, **Providers** and **Environment**.
-Open it through **vsagent: Open Settings** or a gear action in the sessions sidebar.
+One **SessionPlane Settings** editor tab contains **Session defaults**, **Providers** and **Environment**.
+Open it through **SessionPlane: Open Settings** or a gear action in the sessions sidebar.
 Reopening focuses the existing tab in that window. Native settings descriptions link
 here for profile and secret setup.
 

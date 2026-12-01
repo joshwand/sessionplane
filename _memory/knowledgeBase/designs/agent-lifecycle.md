@@ -6,7 +6,7 @@ design.
 
 ## 1. Purpose and scope
 
-vsagent drives several kinds of long-running work whose lifetimes nest and overlap:
+SessionPlane drives several kinds of long-running work whose lifetimes nest and overlap:
 sessions, the turns within them, the runner process that executes turns, in-process
 subagents and background tasks started by a turn, recursive tasks below those,
 detached jobs, and the panel subscriptions that display all of it. Each has its own
@@ -82,7 +82,7 @@ Status derivation details that matter below:
 | Daemon crash | Next start re-derives from disk via the Observer | Claude CLI child spawned inside `query()` without a detached flag (inferred: dies or is orphaned) | Presumed lost | Survive via `supervisor.json` | Fresh reconnect |
 | Close panel | None | None | None | None | `sessions.unsubscribe`; feed reaped when unreferenced |
 | Reload or quit VS Code | None | None; daemon keeps runners (`extension.ts:1483-1486`) | None | None | Client disposed |
-| External CLI on the same session | Observer reads `~/.claude/sessions/<pid>.json`, marks liveness observed and origin external (`observer.ts:1-27`, `server.ts:1646-1652, 1678-1679`) | No vsagent lock. The CLI's `--resume` guard refuses when a live interactive record claims the id (`observer.ts:29-37`); `sessions.resume` refuses while the external process is busy | n/a | n/a | Status and liveness change only; no takeover notice |
+| External CLI on the same session | Observer reads `~/.claude/sessions/<pid>.json`, marks liveness observed and origin external (`observer.ts:1-27`, `server.ts:1646-1652, 1678-1679`) | No SessionPlane lock. The CLI's `--resume` guard refuses when a live interactive record claims the id (`observer.ts:29-37`); `sessions.resume` refuses while the external process is busy | n/a | n/a | Status and liveness change only; no takeover notice |
 
 ## 4. Provider capabilities
 
@@ -99,14 +99,14 @@ Status derivation details that matter below:
   (`PER_TASK_STOP_AFFORDANCE` in `claude-sdk.ts`).
   One-shot `-p` runs kill background tasks at result release regardless.
 - `Query.stopTask(taskId)` stops one task and emits a stopped `task_notification`
-  (`sdk.d.ts:3206-3210`). vsagent wraps it as `sessions.stopTask`.
+  (`sdk.d.ts:3206-3210`). SessionPlane wraps it as `sessions.stopTask`.
 - `Query.backgroundTasks(toolUseId?)` moves one or all foreground tasks to the
   background (the Ctrl+B equivalent); throws when background tasks are disabled
-  (`sdk.d.ts:3211-3225, 3855-3860`). Not used by vsagent.
+  (`sdk.d.ts:3211-3225, 3855-3860`). Not used by SessionPlane.
 - `task_started`, `task_progress`, `task_updated` and `task_notification` arrive as
   system messages and feed the task tracker rather than `setStatus`.
   `background_tasks_changed` provides an independent replacement snapshot of live
-  background membership, including an ambient-task flag; vsagent does not yet
+  background membership, including an ambient-task flag; SessionPlane does not yet
   consume this signal. Task activity therefore still depends on task edge events,
   and missed bookends remain a reconciliation limitation.
 - Notification-started turns: the SDK docs do not say whether a background
@@ -144,7 +144,7 @@ Status derivation details that matter below:
 ### 5.1 TASK-94: interrupt and send cancelled background agents
 
 Confirmed mechanism. `ClaudeSdkRunner.interrupt()` calls `queryHandle.interrupt()`
-(`claude-sdk.ts:621-623`), and because vsagent never declares
+(`claude-sdk.ts:621-623`), and because SessionPlane never declares
 `perTaskStopAffordance`, the CLI treats every interrupt as "stop everything" and
 kills running background agents (`sdk.d.ts:1785-1804`). The parent then received
 "was stopped by the user and won't be resumed". The same applies to plain
@@ -165,7 +165,7 @@ exit ends it is unverified. Background agents surviving a live interrupt is cove
 unit tests of the option wiring, not yet by a live reproduction.
 
 Fixing it by declaring the affordance is a contract change: once declared, the CLI
-assumes the consumer can stop tasks individually, so vsagent must offer a reachable
+assumes the consumer can stop tasks individually, so SessionPlane must offer a reachable
 per-task stop and a way to stop everything (question 6.1).
 
 ### 5.2 TASK-93: interrupt and send stayed on Sending
@@ -370,7 +370,7 @@ Decision: A (refuse a non-forced restart while runners or background tasks are l
 
 - A. Observe only (current): external sessions are read-only while busy, with no
   takeover notice.
-- B. Notify the panel when ownership changes (vsagent runner to external or back),
+- B. Notify the panel when ownership changes (SessionPlane runner to external or back),
   and disable the composer with a reason.
 - C. Offer explicit takeover that stops the external driver.
 
@@ -474,7 +474,7 @@ Decided:
      - AHP lacks detached jobs, provider profiles, external-CLI observation,
        transcript search and the transcript-first source of truth.
    - Overlap: VS Code's built-in agent host already provides editor-independent
-     Claude and Codex sessions shared across windows. vsagent's distinct value is
+     Claude and Codex sessions shared across windows. SessionPlane's distinct value is
      its rendering, profiles, external-session observation, jobs and task registry.
    - Cheap alignment worth considering:
      - a monotonic server sequence with replay-or-snapshot reconnect
@@ -536,7 +536,7 @@ Spike results:
     built-in `codex app-server daemon` subcommand (untested), so a crash of the
     app-server itself still ends turns.
   - Untested: Unix socket mode and server/client version skew.
-  - Hosting (TASK-9.6 evidence, codex 0.160.0): vsagent will launch a detached
+  - Hosting (TASK-9.6 evidence, codex 0.160.0): SessionPlane will launch a detached
     `codex app-server --listen unix://PATH` per pool key, to be owned by the generic
     runtime host once that supports discovery.
     - Why not daemon mode: `codex app-server daemon` is isolated per `CODEX_HOME`, but it
@@ -622,7 +622,7 @@ Runtime host per agent:
 
 Open questions:
 
-1. Runtime host source. Decided: vsagent builds the runtime host on the core built in
+1. Runtime host source. Decided: SessionPlane builds the runtime host on the core built in
    TASK-9.4 and borrows AHP's reconnect vocabulary (monotonic server
    sequence, replay or snapshot). Rejected: adopting `code agent host`. Evidence
    from TASK-9.10 (VS Code 1.144.0, macOS only, no live turn;
@@ -664,7 +664,7 @@ Open questions:
 
 Rejected for now: vendor-hosted runtimes (Claude Managed Agents or the
 self-hosted runner with Remote Control, Codex cloud) as the primary path. They
-cover one agent each, keep the vendor's control plane, and bypass vsagent's
+cover one agent each, keep the vendor's control plane, and bypass SessionPlane's
 runner and UI. They remain references.
 
 Research notes: `../reference/cloud-runtime/` (startups, conventional cloud,
@@ -681,7 +681,7 @@ Each item needs a live session; the static evidence is recorded with it.
    tasks die with it, is decided inside the compiled CLI. Check: `kill -9` the daemon
    during a turn with a background agent running and watch the CLI process and the
    agent.
-   Field evidence (2026-10-03): a vsagent-hosted Claude CLI (`--input-format
+   Field evidence (2026-10-03): a SessionPlane-hosted Claude CLI (`--input-format
    stream-json --session-id ...`) was found reparented to launchd and still working
    about 40 minutes after its daemon went away. During that time it merged a worktree
    branch and received background-agent notifications. A later daemon was shut down
@@ -706,7 +706,7 @@ Each item needs a live session; the static evidence is recorded with it.
    notification joins the running turn or always starts a new one. Check: let a
    background agent finish during a foreground turn and inspect the transcript.
    Needed by TASK-96.3.
-5. Codex cascade. vsagent sends `turn/interrupt` only for its own thread and turn
+5. Codex cascade. SessionPlane sends `turn/interrupt` only for its own thread and turn
    (`codex.ts:324-337`), and the generated v2 schema has a separate `interruptAgent`
    collab tool (`generated/codex/v2/CollabAgentTool.ts`), which suggests children are
    interrupted explicitly rather than by cascade. The app-server behaviour, and what

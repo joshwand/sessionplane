@@ -172,7 +172,7 @@ Implemented (TASK-143.4) in the daemon, extension, composer and settings.
 Daemon (`daemon/src/model-shortlist-store.ts`, `server.ts`):
 
 - A shortlist is `{ starred, recents }` per key: `{ profileId }` for a profiled session,
-  `{ provider }` otherwise. It is stored in `model-shortlist.json` in the vsagent
+  `{ provider }` otherwise. It is stored in `model-shortlist.json` in the SessionPlane
   directory (`version: 1`, keys encoded `profile:<id>` / `provider:<p>`), loaded
   tolerantly and saved atomically through a chained write.
 - A recent is recorded, most recent first, deduped and capped at

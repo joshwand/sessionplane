@@ -1,4 +1,4 @@
-# Conventional cloud hosting options for vsagent remote agents
+# Conventional cloud hosting options for SessionPlane remote agents
 
 Research date: 2026-11-01. Method: vendor docs and pricing pages fetched during this session. Anything marked (unverified) came from background knowledge or third-party summaries and was not confirmed on a vendor page. Source dates are given where the page showed one; anything older than about 6 months (before 2026-05) is flagged. Several vendor pages truncated or returned incomplete tables, so gaps are listed explicitly.
 
@@ -115,7 +115,7 @@ Reference workload: one agent, 2 vCPU / 4 GB, active 4 h/day (120 active h/month
 - Gives workspace lifecycle, autostop, SSH/VS Code access, and per-user identities for free, in exchange for running Coder server plus Postgres and writing Terraform templates. Good control-plane shortcut over raw VMs.
 
 ### Plain SSH box + VS Code Remote
-- Closest to how vsagent already works: run the daemon on the box, tunnel the client port over SSH or Tailscale. No new orchestration, but you need your own lifecycle (start/stop on demand), and billing equals the VM option chosen.
+- Closest to how SessionPlane already works: run the daemon on the box, tunnel the client port over SSH or Tailscale. No new orchestration, but you need your own lifecycle (start/stop on demand), and billing equals the VM option chosen.
 
 ## Between-turn suspend
 
@@ -145,7 +145,7 @@ Ranking for this use case:
 ## What each top option would need us to build
 
 1. EC2 or GCE VM per session with hibernate/suspend: golden image, a small controller (create, hibernate/suspend on idle, resume on attach, delete after N days), a reachable endpoint (Tailscale or SSM port forwarding), secrets injection (Secrets Manager or instance role), and snapshot/cleanup of disks.
-2. Coder on top of VMs or K8s: operate Coder, write templates, map vsagent sessions to workspaces, check how autostop interacts with a running supervisor.
+2. Coder on top of VMs or K8s: operate Coder, write templates, map SessionPlane sessions to workspaces, check how autostop interacts with a running supervisor.
 3. AgentCore Runtime: containerize the supervisor and CLIs within 2 GB, adopt its HTTP/WebSocket contract, handle 1 GB storage (re-clone or object-store sync), reconnect every 60 min, build resume logic for idle-terminated sessions.
 4. Kubernetes agent-sandbox with gVisor/Kata: stand up a cluster and node pools, images, ingress/tunnel, PVC lifecycle, idle controller; yields best multi-tenant story.
 

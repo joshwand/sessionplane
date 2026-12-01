@@ -4,7 +4,7 @@ Status: Implemented
 
 ## Goal
 
-Let a user explicitly compact an attached Codex conversation from the vsagent
+Let a user explicitly compact an attached Codex conversation from the SessionPlane
 composer. The action must use Codex's native app-server compaction operation so
 the resulting thread history and context accounting remain authoritative.
 
@@ -60,8 +60,8 @@ persisted thread items; the command path does not fabricate one.
 
 ## Compatibility
 
-The Codex command list contains only actions vsagent implements. If an older
-app-server rejects the native request, vsagent reports that failure and restores
+The Codex command list contains only actions SessionPlane implements. If an older
+app-server rejects the native request, SessionPlane reports that failure and restores
 the draft. Claude `/compact` behavior is unchanged.
 
 ## Verification

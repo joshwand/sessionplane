@@ -18,7 +18,7 @@ host confirms or refuses it.
 
 Claude history remains read-only and uses bounded transcript reads. Codex history
 comes through the app-server; reading its rollout files is not an alternate
-recovery path. Missing provider fields remain unknown unless vsagent previously
+recovery path. Missing provider fields remain unknown unless SessionPlane previously
 observed and retained them. Provider-reported current facts take precedence over
 older retained facts.
 
@@ -48,7 +48,7 @@ The proposed reader would:
 - Extract the latest valid `token_count` context breakdown/window and available
   saved composer metadata. Ignore unrelated content and tolerate unknown records.
 - Prefer current provider facts, then recoverable historical metadata, then
-  retained vsagent facts according to freshness. Missing or malformed evidence
+  retained SessionPlane facts according to freshness. Missing or malformed evidence
   would remain unavailable rather than become zero or a guessed permission mode.
 - Avoid resuming a thread, starting a turn, or changing its configuration merely
   to display its saved state.

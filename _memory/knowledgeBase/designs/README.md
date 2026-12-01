@@ -1,6 +1,6 @@
 # Component designs
 
-This directory is the canonical home for all vsagent component designs and
+This directory is the canonical home for all SessionPlane component designs and
 specifications. Backlog tracks execution and links here. Historical Backlog
 document IDs may redirect here, but must not hold a second design copy.
 
@@ -14,7 +14,7 @@ documentation check before task completion.
 
 ## Design index
 
-- [Overall plan](vsagent-plan.md)
+- [Overall plan](sessionplane-plan.md)
 - [Codex parity](codex-parity.md)
 - [Codex `/compact` command](codex-compact-command.md)
 - [Images and diagrams in chat Markdown](chat-markdown-media.md)

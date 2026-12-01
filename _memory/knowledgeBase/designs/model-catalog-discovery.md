@@ -8,7 +8,7 @@ exposes them through `models.discover` (TASK-120). The remaining adapters are TA
 ## Problem
 
 The model IDs in `packages/protocol/src/provider-presets.ts` go stale as providers
-release and rename models faster than vsagent ships. A new model is unreachable through
+release and rename models faster than SessionPlane ships. A new model is unreachable through
 a provider profile until the preset is edited by hand. Discovery lets a profile's
 catalog include the provider's current models, with the shipped catalog kept as the
 offline default.

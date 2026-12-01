@@ -1,6 +1,6 @@
 # ~/.claude storage facts (verified on disk, CC v2.1.227)
 
-All read-only for us. Fuller context in `../designs/vsagent-plan.md`.
+All read-only for us. Fuller context in `../designs/sessionplane-plan.md`.
 
 - Transcripts: `~/.claude/projects/<mangled-cwd>/<sessionId>.jsonl`. Mangling = every non-alphanumeric char → `-` (implemented as `mangleProjectPath` in `@sessionplane/transcript`, verified against all on-disk project dirs). Lossy — real path comes from line `.cwd` or `~/.claude.json` `.projects`. Sizes p50 226KB / p90 1.2MB / max 251MB.
 - Line types: `assistant`/`user`/`attachment`/`progress`/`system` + sidecar markers (`ai-title`, `custom-title`, `summary`, `last-prompt`, `mode`, `permission-mode`, `worktree-state`, `relocated`, `pr-link`, `file-history-snapshot/delta`, `queue-operation`; last-one-wins). `uuid`/`parentUuid` form a tree; multiple children = fork points; active leaf via `last-prompt.leafUuid`; the marker is written mid-turn and can name a parallel tool result, so it is not authoritative (see designs/state-refresh.md). Parallel tool calls of one response are separate assistant records sharing `message.id`; each tool_result hangs off its own tool_use record and results are written in completion order.
@@ -12,7 +12,7 @@ All read-only for us. Fuller context in `../designs/vsagent-plan.md`.
 - Titles: custom-title (last wins) → ai-title → summary → first user prompt. `history.jsonl` = cheap cross-project recency with real paths.
 - Worktree convention: `<repo>/.claude/worktrees/<name>`, branch `worktree-<name>`, settings `worktree.baseRef`.
 - Gotchas: `~/.claude.json` is CC-owned and strictly read-only for us; default `cleanupPeriodDays` 30 deletes transcripts (surface it); files are 0600; per-dir `sessions-index.json` is stale/legacy — we build our own index.
-- CLI visibility of SDK-created sessions (why vsagent sessions are hidden from `/resume` and `claude agents`, and why we accept that): see `cli-sdk-session-visibility.md`.
+- CLI visibility of SDK-created sessions (why SessionPlane sessions are hidden from `/resume` and `claude agents`, and why we accept that): see `cli-sdk-session-visibility.md`.
 
 ## Measured facts from the D-series builds (2026-08, expensive to regather)
 

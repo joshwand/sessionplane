@@ -27,7 +27,7 @@ Goals:
 Non-goals for M3:
 
 - A general OS process manager, remote execution fabric, terminal multiplexer, scheduler, or workflow DAG.
-- Reparenting arbitrary processes into the daemon or guaranteeing capture of output that was not redirected to vsagent at process start.
+- Reparenting arbitrary processes into the daemon or guaranteeing capture of output that was not redirected to SessionPlane at process start.
 - Persisting agent runners themselves as detached jobs; session runners remain owned by the session subsystem.
 - Mixing detached jobs into `Session.tasks`, the transcript's delegated fold, or sidebar child rows.
 - Automatic model interpretation of every output byte. Sampling is deliberate and bounded.
@@ -43,7 +43,7 @@ Non-goals for M3:
 | Background subagent | A delegated agent explicitly reported as non-blocking background work | May survive turns; restart survival depends on its provider | Task tree plus a linked dock row | Session/task APIs, never process-job APIs |
 | Background tool run | A tool run explicitly reported as non-blocking background work | May survive turns | Task tree plus a linked dock row, beside background subagents, with a RUN badge | Session/task APIs, never process-job APIs |
 | Detached job | A daemon registry record for a persistent shell/watcher/process observation | Until stopped or terminal and retained | Detached dock; summarized in composer eyebrow | `jobId`; `jobs.*` |
-| Managed job | A detached process spawned by vsagent with redirected output and a verified process identity | Process lifetime plus retained record | Detached dock | Fully controllable |
+| Managed job | A detached process spawned by SessionPlane with redirected output and a verified process identity | Process lifetime plus retained record | Detached dock | Fully controllable |
 | Adopted job | A record observing an already-running user process | Until observation is removed or the process exits | Detached dock | Observe-only by default |
 | Sampling | Recording that bounded output through a specific cursor was supplied to an agent/session | Independent of process state | Dock sampling line | Durable sample record |
 | Feed | A user-triggered request to insert a bounded job-output excerpt into a target session as a user-visible queued/sendable message | One action | Dock | `jobs.feedToSession` |
@@ -554,7 +554,7 @@ Each increment is additive and independently revertible. Store records remain re
 - Mock source of truth: `_memory/knowledgeBase/reference/Agent Hub.dc.html`, especially 5a (lane obligations), 5b (dock placement), and 5c (expanded dock/sampling state).
 - Visual constraints: `_memory/knowledgeBase/designs/sidebar-visual-spec.md` and `session-view-visual-spec.md`; detached process jobs do not nest beneath sessions; subagents retain recursive session/task containment and dock links. Both reuse the centralized theme-token/type-scale rules.
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
-- Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `SESSIONPLANE_HOME` and must use distinct code/types to avoid conflating the two.
+- Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is SessionPlane-owned under `SESSIONPLANE_HOME` and must use distinct code/types to avoid conflating the two.
 
 ## 19. Component ownership and remaining work
 

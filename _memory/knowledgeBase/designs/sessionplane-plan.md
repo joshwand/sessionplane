@@ -1,6 +1,6 @@
-# vsagent product and architecture plan
+# SessionPlane product and architecture plan
 
-vsagent provides a VS Code surface for local Claude Code and Codex sessions:
+SessionPlane provides a VS Code surface for local Claude Code and Codex sessions:
 project-based browsing, rich streaming conversations, approvals, file navigation,
 diffs, subagent views, worktrees and provider configuration. Sessions belong to a
 standalone daemon so their lifetime is independent of an editor window.
@@ -17,7 +17,7 @@ identify delivered capabilities, remaining work and acceptance gates.
   history. Codex uses its app-server protocol for execution, history and live items.
 - Protocol and daemon code never import VS Code; webview code never imports Node.
   Shared session presentation belongs in the platform-neutral `session-view` package.
-- Provider-owned history is read-only to the store. vsagent metadata belongs under
+- Provider-owned history is read-only to the store. SessionPlane metadata belongs under
   `SESSIONPLANE_HOME`; profile/environment secrets are resolved for launch and excluded
   from persisted session-history metadata.
 - Transcript reads are bounded and incremental. Real transcripts can exceed 250 MB;
