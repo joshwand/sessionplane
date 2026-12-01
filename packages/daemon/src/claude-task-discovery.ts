@@ -24,7 +24,7 @@ export interface ClaudeTaskDiscovery {
 }
 
 interface Spawn { toolUseId: string; ownerAgentId?: string; input: Record<string, unknown>; }
-interface Result { toolUseId: string; agentId: string; ownerAgentId?: string; }
+interface Result { toolUseId: string; agentId: string; ownerAgentId?: string; async: boolean; }
 
 /**
  * Read bounded head/tail windows of the root and every sidecar.  A tool use
@@ -92,7 +92,12 @@ export async function discoverClaudeTasks(
           const value = object(block);
           if (value?.type !== 'tool_result' || typeof value.tool_use_id !== 'string') continue;
           const agentId = agentIdFromToolResult(text(value.content));
-          if (agentId) results.push({ toolUseId: value.tool_use_id, agentId, ...(source.agentId ? { ownerAgentId: source.agentId } : {}) });
+          // The record's structured toolUseResult (not the result text) says
+          // whether Claude Code launched the agent asynchronously.
+          const launch = object(record.toolUseResult);
+          const async = launch?.isAsync === true || launch?.status === 'async_launched';
+          if (agentId) results.push({ toolUseId: value.tool_use_id, agentId, async, ...(source.agentId ? { ownerAgentId: source.agentId } : {}) });
+          else if (async) results.push({ toolUseId: value.tool_use_id, agentId: string(launch?.agentId) ?? '', async, ...(source.agentId ? { ownerAgentId: source.agentId } : {}) });
         }
       }
     } catch { complete = false; }
@@ -110,6 +115,8 @@ function observationFor(ref: SidecarRef, root: string, spawns: Spawn[], results:
   // A duplicate tool id / result is explicitly ambiguous; never select an
   // owner by depth, source order, or timestamps.
   const spawn = candidates.length === 1 ? candidates[0] : undefined;
+  const background = spawn !== undefined && (spawn.input.run_in_background === true
+    || results.some((result) => result.async && result.toolUseId === spawn.toolUseId && result.ownerAgentId === spawn.ownerAgentId));
   const parent = spawn === undefined ? undefined : spawn.ownerAgentId === undefined
     ? { kind: 'session' as const, sessionId: root }
     : { kind: 'task' as const, rootSessionId: root, identity: { provider: 'claude', ownerSessionId: root, providerTaskId: spawn.ownerAgentId, executionId: null } };
@@ -117,8 +124,8 @@ function observationFor(ref: SidecarRef, root: string, spawns: Spawn[], results:
   const summary = { taskId: ref.agentId, kind: 'subagent' as const, label, state: 'closed' as const, origin: 'transcript' as const,
     ...(ref.toolUseId ? { toolUseId: ref.toolUseId } : {}), ...(ref.agentType ? { agentType: ref.agentType } : {}), ...(ref.model ? { model: ref.model } : {}) };
   return { rootSessionId: root, provider: 'claude', ownerSessionId: root, providerTaskId: ref.agentId, executionId: null, summary,
-    ...(parent ? { parent } : {}), lifetime: spawn?.input.run_in_background === true ? 'background' : 'unknown',
-    relationToOwnerTurn: spawn?.input.run_in_background === true ? 'non-blocking' : 'unknown', observation: 'historical',
+    ...(parent ? { parent } : {}), lifetime: background ? 'background' : 'unknown',
+    relationToOwnerTurn: background ? 'non-blocking' : 'unknown', observation: 'historical',
     control: { canStop: false, canOpenTranscript: true, stopScope: 'unknown' }, transcript: { sessionId: root, agentId: ref.agentId } };
 }
 
