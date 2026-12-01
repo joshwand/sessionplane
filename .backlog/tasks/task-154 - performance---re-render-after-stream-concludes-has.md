@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-28T06:05:00Z'
-updated_date: '2026-11-29T07:00:26Z'
+updated_date: '2026-12-01T19:54:21Z'
 labels:
   - performance
   - ux
@@ -48,6 +48,15 @@ After a Claude turn finishes streaming, the last assistant message vanishes and 
 [d8802956-41a9-46d6-9f4f-59e0ef590bae] (parent session; executor claude, delegated agent worktree-agent-a6ffea6c02d7534fe) Daemon turn-end drain implemented on that branch: server.ts onStatus idle calls SessionFeed.drainAtTurnEnd() (immediate drain plus one follow-up after TURN_END_FOLLOWUP_DRAIN_MS=250). Test: packages/daemon/test/feed-turn-end.test.ts (3 tests pass). Watcher: watchPath watches the single jsonl file, no re-arm after replace; append-only CLI writes make this fine, but a replaced inode would silently fall back to the 5s poll. Not merged yet.
 
 [d8802956-41a9-46d6-9f4f-59e0ef590bae] Integration branch task-154-integration (7865c30) merges webview branch (300006d, b8eff8f, 3f154d9) and daemon branch (5037806). Review fixes in 3f154d9: clear live row on snapshot of another session or a non-running snapshot; user append clears only a settled row. 6 tests added (11 in live-handoff), 3 confirmed failing without the fix. Orchestrator runs: pnpm -r build exit 0; protocol 85, session-view 75, transcript 257, webview 1206, extension 748 pass; daemon 1326 pass / 1 fail (task-tree-rpc Codex lifecycle scan count 9 vs 6), the failing file passed 3/3 alone. Not tested: server wiring of drainAtTurnEnd, real-app behavior. Awaiting merge approval.
+
+[d8802956-41a9-46d6-9f4f-59e0ef590bae] Local live timing evidence (real built daemon over WS, haiku, 5 short text turns per side, performance.now ms). Files: [measure.mjs, baseline.txt, integration.txt](../../docs/verify-evidence/TASK-154/local-timing/).
+
+| side | build | median append-idle | median append-lastDelta | median append-diskWrite |
+|---|---|---|---|---|
+| baseline | main 21e6dfc | 50 | 72 | 65 |
+| fix | task-154-integration 376783e | 0 | 24 | 22 |
+
+Baseline per-turn append-idle: -47, -213, 50, 51, 51. Fix: 0, -5, 0, 0, 0. Baseline delivery fits the fs.watch 50ms debounce; fix delivery fits the idle-triggered drain. The reported >3s vanish was NOT reproduced: fs.watch fired on every baseline turn and the worst gap was 51ms. The daemon-side fix removes about 50ms; the cause of the multi-second blank remains unexplained (candidates: webview render/mount cost at settle in long sessions, a missed watch falling to the 5s poll, or something else). Not tested: long sessions, tool-heavy turns, the 250ms follow-up drain in isolation, on-screen behavior.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

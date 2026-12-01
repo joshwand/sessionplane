@@ -1,0 +1,26 @@
+daemon pid 10064
+SessionPlane daemon listening on 127.0.0.1:60631 (pid 10064, build 21e6dfc.1796154661913)
+bundle <worktrees>/task-154-baseline/packages/daemon/dist/daemon.js
+prompt: Write three short sentences about rivers.
+turn | idle-lastDelta | append-idle | append-lastDelta | disk-idle | append-disk   (ms)
+   1 |    218 |    -47 |    171 |   -103 |     56
+   2 |    285 |   -213 |     72 |   -263 |     50
+   3 |     23 |     50 |     74 |    -17 |     67
+   4 |     -5 |     51 |     46 |    -14 |     65
+   5 |      7 |     51 |     58 |    -18 |     68
+median append-idle 50 ms; median append-lastDelta 72 ms; median append-disk 65 ms
+--- daemon log lines mentioning latency-trace/drain ---
+2026-12-01T19:52:18.097Z INFO latency-trace {"mark":"D1","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154738097}
+2026-12-01T19:52:18.138Z INFO latency-trace {"mark":"D2","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154738138}
+2026-12-01T19:52:18.317Z INFO latency-trace {"mark":"D4","feed":"~/.claude/projects/-<tmp>-tm154-work-dgJXbR/be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd.jsonl","itemId":"e254bb2a-7c8f-4570-b6f2-7009d0a1eb8a","source":"watch","fileMtimeMs":1796154738253.4495,"drainWall":1796154738317,"wall":1796154738317}
+2026-12-01T19:52:27.005Z INFO latency-trace {"mark":"D1","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154747005}
+2026-12-01T19:52:27.041Z INFO latency-trace {"mark":"D2","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154747041}
+2026-12-01T19:52:27.201Z INFO latency-trace {"mark":"D4","feed":"~/.claude/projects/-<tmp>-tm154-work-dgJXbR/be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd.jsonl","itemId":"d91f35ae-1f04-44c5-b861-ac1b144ab2d9","source":"watch","fileMtimeMs":1796154747145.938,"drainWall":1796154747198,"wall":1796154747201}
+2026-12-01T19:52:35.566Z INFO latency-trace {"mark":"D1","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154755566}
+2026-12-01T19:52:35.567Z INFO latency-trace {"mark":"D2","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154755567}
+2026-12-01T19:52:35.753Z INFO latency-trace {"mark":"D4","feed":"~/.claude/projects/-<tmp>-tm154-work-dgJXbR/be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd.jsonl","itemId":"ce48471b-c131-4922-9595-99252af5a649","source":"watch","fileMtimeMs":1796154755678.2043,"drainWall":1796154755752,"wall":1796154755753}
+2026-12-01T19:52:44.058Z INFO latency-trace {"mark":"D1","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154764058}
+2026-12-01T19:52:44.085Z INFO latency-trace {"mark":"D2","rpc":"sessions.send","sessionId":"be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd","wall":1796154764085}
+2026-12-01T19:52:44.246Z INFO latency-trace {"mark":"D4","feed":"~/.claude/projects/-<tmp>-tm154-work-dgJXbR/be44e96a-68cb-45f4-9dbb-ec25ed3fd7bd.jsonl","itemId":"d8c9b033-0428-4a4e-98fa-52902f3bb25f","source":"watch","fileMtimeMs":1796154764195.828,"drainWall":1796154764246,"wall":1796154764246}
+stopping pid 10064
+SessionPlane daemon shutting down: SIGTERM
