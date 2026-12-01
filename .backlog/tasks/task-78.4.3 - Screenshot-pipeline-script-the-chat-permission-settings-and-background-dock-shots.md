@@ -3,10 +3,11 @@ id: TASK-78.4.3
 title: >-
   Screenshot pipeline: script the chat, permission, settings and background-dock
   shots
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:01:05Z'
+updated_date: '2026-12-01T21:34:55Z'
 labels: []
 dependencies:
   - TASK-78.4.2
@@ -32,3 +33,17 @@ Covers the remaining README shots. By default the shots render cached sessions; 
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 - [ ] #3 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-01T21:34:55Z
+
+---
+
+executor: claude
+session: bd367283-2052-4d8e-860e-cea2082be935
+starting: first slice (wider sidebar, chat with tool calls and diff, settings editor) via a Sonnet worktree agent; permission card and background dock follow as a second slice
+
+---
+<!-- COMMENTS:END -->
