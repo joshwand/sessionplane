@@ -11,17 +11,22 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
+import { scanTree } from './demo-sessions-lib.mjs';
 import {
   CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
   LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
   SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS, EDITOR_SELECTOR, DIFF_CARD_SELECTOR, CHAT_SESSION_TITLE, COMMAND_PALETTE_KEY,
   SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
+  API_KEY_ENV, NEW_SESSION_COMMAND_TITLE, PERMISSION_MODE_ASKING, LIVE_STEP_TIMEOUT_MS, COMPOSER_SELECTOR, BLOCKING_BAR_SELECTOR,
+  PERMISSION_ALLOW_SELECTOR, PERMISSION_DENY_SELECTOR, DOCK_SELECTOR, DOCK_ROW_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, DOCK_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
+  liveSettings, newPaths, planSteps,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXTENSION_DIR = path.join(REPO_ROOT, 'packages', 'extension');
 const SESSIONS_SCRIPT = path.join(REPO_ROOT, 'scripts', 'screenshots', 'demo-sessions.mjs');
+const SNIPPET_CHARS = 60;
 const POLL_MS = 500;
 const CLOSE_TIMEOUT_MS = 15_000;
 const DAEMON_EXIT_WAIT_MS = 5_000;
@@ -161,6 +166,7 @@ async function waitForFrame(page, probe, timeoutMs) {
     for (const frame of page.frames()) {
       if (await probe(frame).then(() => true, () => false)) return frame;
     }
+    await sleep(POLL_MS);
   }
   throw new Error('No frame matched before the timeout');
 }
@@ -200,7 +206,107 @@ const STEPS = [
       await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'settings') });
     },
   },
+  {
+    name: 'permission',
+    live: true,
+    async run({ page, layout }) {
+      const frame = await startLiveSession(page, PERMISSION_PROMPT);
+      await waitForVisible(frame, BLOCKING_BAR_SELECTOR);
+      await clearNotifications(page);
+      await sleep(SETTLE_MS);
+      await page.locator(EDITOR_SELECTOR).screenshot({ path: stepShotPath(this) });
+      await frame.locator(PERMISSION_DENY_SELECTOR).first().click();
+      await frame.locator(BLOCKING_BAR_SELECTOR).first().waitFor({ state: 'detached', timeout: STEP_TIMEOUT_MS });
+      await sleep(SETTLE_MS * 3);
+    },
+  },
+  {
+    name: 'dock',
+    live: true,
+    async run({ page, layout }) {
+      const frame = await startLiveSession(page, DOCK_PROMPT);
+      // The command may or may not need approval; approve it if asked, then wait for the dock.
+      const deadline = Date.now() + LIVE_STEP_TIMEOUT_MS;
+      while (!(await frame.locator(DOCK_SELECTOR).first().isVisible())) {
+        if (Date.now() > deadline) throw new Error('Background work dock never appeared');
+        if (await frame.locator(PERMISSION_ALLOW_SELECTOR).first().isVisible()) await frame.locator(PERMISSION_ALLOW_SELECTOR).first().click();
+        await sleep(POLL_MS);
+      }
+      await frame.locator(`${DOCK_SELECTOR} .background-work-toggle`).first().click().catch(() => {});
+      await clearNotifications(page);
+      await sleep(SETTLE_MS);
+      await page.locator(EDITOR_SELECTOR).screenshot({ path: stepShotPath(this) });
+    },
+  },
 ];
+
+function listTree(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { recursive: true }).map((rel) => path.join(dir, rel));
+}
+
+function writeLiveSettings() {
+  fs.mkdirSync(path.dirname(layout.settingsFile), { recursive: true });
+  fs.writeFileSync(layout.settingsFile, JSON.stringify(liveSettings(PERMISSION_MODE_ASKING), null, 2));
+}
+
+// Path a step writes its shot to: live shots wait in a pending dir until the privacy scan passes.
+function stepShotPath(step) {
+  if (!step.live) return shotPath(layout, step.name);
+  fs.mkdirSync(layout.pendingDir, { recursive: true });
+  return path.join(layout.pendingDir, `${step.name}.png`);
+}
+
+// Starts a session in the open workspace, types the prompt and sends it; returns the chat frame.
+async function startLiveSession(page, prompt) {
+  await runCommand(page, CLOSE_ALL_EDITORS_COMMAND_TITLE);
+  await runCommand(page, NEW_SESSION_COMMAND_TITLE);
+  await page.keyboard.type(LIVE_PROJECT_NAME);
+  await sleep(POLL_MS * 2);
+  await page.keyboard.press('Enter');
+  // Then "Where should this session work?" (first entry: main checkout) and the agent picker (first: Claude Code).
+  for (let i = 0; i < FOLLOW_UP_PICKER_COUNT; i++) {
+    await sleep(POLL_MS * 2);
+    await page.keyboard.press('Enter');
+  }
+  const frame = await waitForFrame(page, (f) => f.locator(COMPOSER_SELECTOR).first().waitFor({ state: 'visible', timeout: POLL_MS }), STEP_TIMEOUT_MS);
+  const box = frame.locator(COMPOSER_SELECTOR).first();
+  await box.click();
+  await page.keyboard.type(prompt);
+  await page.keyboard.press('Enter');
+  return frame;
+}
+
+async function waitForVisible(frame, selector) {
+  await frame.locator(selector).first().waitFor({ state: 'visible', timeout: LIVE_STEP_TIMEOUT_MS });
+}
+
+// Scans everything the live run wrote, removes the session files it created and promotes the shots.
+function finishLive(before, ranSteps) {
+  const forbidden = [os.homedir(), os.userInfo().username, API_KEY_PREFIX];
+  const findings = scanTree(layout.root, forbidden, LIVE_SCAN_SKIP_DIRS);
+  const context = (f) => f.hits.filter((h) => !h.startsWith(API_KEY_PREFIX)).map((h) => {
+    const text = fs.readFileSync(f.file, 'utf8');
+    const at = text.indexOf(h);
+    return at < 0 ? h : `${h} in ...${text.slice(Math.max(0, at - SNIPPET_CHARS), at + h.length + SNIPPET_CHARS)}...`;
+  });
+  const snippets = findings.map((f) => ({ file: f.file, context: context(f) }));
+  const created = newPaths(before, listTree(layout.claudeDir)).sort((a, b) => b.length - a.length);
+  for (const p of created) fs.rmSync(p, { recursive: true, force: true });
+  console.log(`Removed ${created.length} path(s) the live run created from ${layout.claudeDir}`);
+  if (findings.length) {
+    fs.rmSync(layout.pendingDir, { recursive: true, force: true });
+    console.error('Live privacy check FAILED (live shots discarded):');
+    for (const f of snippets) console.error(`  ${f.file}: ${f.context.join(' | ') || '<key prefix>'}`);
+    throw new Error('Live privacy check failed');
+  }
+  console.log(`Live privacy check passed over ${layout.root} (${created.length} live session paths scanned before removal)`);
+  for (const step of ranSteps) {
+    const pending = path.join(layout.pendingDir, `${step.name}.png`);
+    if (fs.existsSync(pending)) fs.renameSync(pending, shotPath(layout, step.name));
+  }
+  fs.rmSync(layout.pendingDir, { recursive: true, force: true });
+}
 
 async function main() {
   removeProfileDirs();
@@ -211,15 +317,18 @@ async function main() {
   fs.rmSync(layout.stateDir, { recursive: true, force: true });
   const workspace = path.join(layout.projectsDir, WORKSPACE_PROJECT);
 
+  if (args.live) writeLiveSettings();
   const app = await electron.launch({
     executablePath: path.join(CODE_APP, CODE_BINARY_REL),
     args: launchArgs(layout, workspace),
-    env: launchEnv(process.env, layout),
+    env: launchEnv(process.env, layout, args.live),
     timeout: LAUNCH_TIMEOUT_MS,
   });
   const appPid = app.process().pid;
   console.log(`Launched a new VS Code process, pid ${appPid}`);
   let scratchPid;
+  let liveBefore;
+  let plan;
   try {
     const page = await app.firstWindow();
     await page.setViewportSize(WINDOW_SIZE);
@@ -235,7 +344,12 @@ async function main() {
       await page.screenshot({ path: shotPath(layout, 'debug') });
       throw err;
     });
-    for (const step of selectSteps(STEPS, args.only)) {
+    plan = planSteps(STEPS, args.only, args.live);
+    for (const step of plan.skipped) console.log(`Skipping live step ${step.name} (pass --live; its existing PNG is left as is)`);
+    if (args.live) {
+      liveBefore = listTree(layout.claudeDir);
+    }
+    for (const step of plan.run) {
       console.log(`Step ${step.name}...`);
       try {
         await step.run(ctx);
@@ -243,7 +357,7 @@ async function main() {
         await page.screenshot({ path: shotPath(layout, `debug-${step.name}`) }).catch(() => {});
         throw err;
       }
-      console.log(`Saved ${shotPath(layout, step.name)}`);
+      console.log(`Saved ${step.live ? 'live shot (pending privacy scan) for ' : ''}${shotPath(layout, step.name)}`);
     }
 
     scratchPid = readPid(layout.daemonFile);
@@ -253,10 +367,14 @@ async function main() {
   } finally {
     await closeApp(app, appPid);
     if (scratchPid !== undefined || fs.existsSync(layout.daemonFile)) {
+      const daemonPid = scratchPid ?? readPid(layout.daemonFile);
       stopScratchDaemon();
-      if (scratchPid !== undefined) await waitForDaemonExit(scratchPid);
+      if (daemonPid !== undefined) await waitForDaemonExit(daemonPid);
     }
     removeProfileDirs();
+    if (liveBefore !== undefined) {
+      try { finishLive(liveBefore, plan?.run.filter((s) => s.live) ?? []); } catch (err) { console.error(err.message); process.exitCode = 1; }
+    }
   }
   const realPidAfter = readPid(realDaemonFile);
   console.log(`Real daemon pid before/after: ${realPidBefore} / ${realPidAfter} (${realPidBefore === realPidAfter ? 'untouched' : 'CHANGED'})`);

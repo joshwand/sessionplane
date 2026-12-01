@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  captureLayout, installArgs, isDaemonCommand, launchArgs, launchEnv, parseCaptureArgs, parseDaemonRecord, sashDragTarget, selectSteps, shotPath, showsAllProjects,
+  captureLayout, installArgs, liveSettings, newPaths, planSteps, isDaemonCommand, launchArgs, launchEnv, parseCaptureArgs, parseDaemonRecord, sashDragTarget, selectSteps, shotPath, showsAllProjects,
 } from './capture-lib.mjs';
 
 const layout = captureLayout('/tmp/x');
@@ -55,8 +55,8 @@ describe('capture-lib', () => {
   });
 
   it('parses capture arguments', () => {
-    expect(parseCaptureArgs([])).toEqual({ only: [], skipBuild: false });
-    expect(parseCaptureArgs(['--skip-build', '--only', 'chat,settings'])).toEqual({ only: ['chat', 'settings'], skipBuild: true });
+    expect(parseCaptureArgs([])).toEqual({ only: [], skipBuild: false, live: false });
+    expect(parseCaptureArgs(['--skip-build', '--only', 'chat,settings'])).toEqual({ only: ['chat', 'settings'], skipBuild: true, live: false });
     expect(parseCaptureArgs(['--only=chat']).only).toEqual(['chat']);
     expect(() => parseCaptureArgs(['--bogus'])).toThrow();
   });
@@ -64,5 +64,30 @@ describe('capture-lib', () => {
   it('computes the sash drag target', () => {
     expect(sashDragTarget(300, 400, 300, 520)).toEqual({ x: 520, y: 400 });
     expect(sashDragTarget(600, 400, 600, 520)).toEqual({ x: 600, y: 400 });
+  });
+
+  it('parses --live and defaults it to off', () => {
+    expect(parseCaptureArgs([]).live).toBe(false);
+    expect(parseCaptureArgs(['--live', '--only', 'dock', '--skip-build'])).toEqual({ only: ['dock'], skipBuild: true, live: true });
+  });
+
+  it('skips live steps unless --live is given', () => {
+    const steps = [{ name: 'a' }, { name: 'b', live: true }];
+    expect(planSteps(steps, [], false)).toEqual({ run: [steps[0]], skipped: [steps[1]] });
+    expect(planSteps(steps, [], true)).toEqual({ run: steps, skipped: [] });
+    expect(planSteps(steps, ['b'], false)).toEqual({ run: [], skipped: [steps[1]] });
+    expect(() => planSteps(steps, ['zzz'], true)).toThrow(/Unknown shot/);
+  });
+
+  it('passes the API key only to live launches', () => {
+    const base = { ANTHROPIC_API_KEY: 'k' };
+    expect(launchEnv(base, layout).ANTHROPIC_API_KEY).toBeUndefined();
+    expect(launchEnv(base, layout, true).ANTHROPIC_API_KEY).toBe('k');
+  });
+
+  it('builds live settings and finds new paths', () => {
+    expect(liveSettings('default')).toEqual({ 'sessionplane.claude.defaultModel': 'haiku', 'sessionplane.defaultPermissionMode': 'default' });
+    expect(newPaths(['a', 'b'], ['a', 'b', 'c'])).toEqual(['c']);
+    expect(layout.pendingDir).toBe('/tmp/x/out/.pending');
   });
 });
