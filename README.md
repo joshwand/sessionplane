@@ -37,6 +37,18 @@ It is not a fit **yet** if you:
 
 Some features depend on the harness; see [Supported harnesses](#supported-harnesses).
 
+The Sessions view groups every session by project, with its status, branch and changed-line count:
+
+![The Sessions view in the sidebar, listing sessions grouped by project and day with their status, branch, diff size and context use](docs/images/sidebar.png)
+
+A session opens as a chat with its tool calls and an expandable diff for each file the agent edited:
+
+![A chat for a session that edited a Python file: Read tool calls, an expanded diff with added and removed lines, and a collapsed second diff](docs/images/chat.png)
+
+The Settings page sets session defaults and manages provider profiles:
+
+![The SessionPlane Settings page showing session defaults for Claude and Codex and a list of provider profiles](docs/images/settings.png)
+
 ## Supported harnesses
 
 | Harness | History and resume | New sessions | Live chat | Approvals | Plan review | Subagents | File diffs | Attach selection | Slash commands | Fork |
@@ -69,6 +81,8 @@ To update, install the newer VSIX the same way.
 2. Click a session to open it. A single click opens a preview tab that the next click replaces. Double-click the row, or type in the composer, to keep the tab open.
 3. Run `SessionPlane: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
 4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
+
+![A chat with a permission card above the composer: the agent asks to run a Bash command, with Allow and Deny buttons](docs/images/permission.png)
 
 ## Privacy
 
