@@ -3,7 +3,7 @@
 # Requires: gh (authenticated), and `code` on the PATH.
 set -euo pipefail
 
-REPO="joshwand/vsagent"
+REPO="joshwand/sessionplane"
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 

@@ -57,7 +57,7 @@ SessionPlane is pre-1.0 (currently 0.5.0), so expect breaking changes between re
 
 ## Install
 
-1. Download the `.vsix` file from the [GitHub Releases page](https://github.com/joshwand/vsagent/releases) in a browser. No GitHub account is needed.
+1. Download the `.vsix` file from the [GitHub Releases page](https://github.com/joshwand/sessionplane/releases) in a browser. No GitHub account is needed.
 2. In VS Code, run `Extensions: Install from VSIX...` from the Command Palette and choose the file.
 3. Confirm that the Agent Sessions icon appears in the Activity Bar.
 
@@ -90,4 +90,4 @@ MIT
 - [docs/providers.md](docs/providers.md): provider profiles, credentials and fallback.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and releasing, plus [troubleshooting](CONTRIBUTING.md#troubleshooting).
 - [SECURITY.md](SECURITY.md): reporting vulnerabilities and the local threat model.
-- [GitHub Issues](https://github.com/joshwand/vsagent/issues): bugs and requests.
+- [GitHub Issues](https://github.com/joshwand/sessionplane/issues): bugs and requests.
