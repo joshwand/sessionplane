@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// Builds the extension, installs it into a scratch VS Code profile and captures the
+// sidebar with Playwright's Electron driver. Everything runs against the scratch HOME
+// from demo-sessions.mjs, so the user's real ~/.sessionplane daemon is never contacted.
+//
+//   pnpm screenshots:capture
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright';
+import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
+import {
+  CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
+  LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
+  captureLayout, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
+} from './capture-lib.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const EXTENSION_DIR = path.join(REPO_ROOT, 'packages', 'extension');
+const SESSIONS_SCRIPT = path.join(REPO_ROOT, 'scripts', 'screenshots', 'demo-sessions.mjs');
+const POLL_MS = 500;
+const CLOSE_TIMEOUT_MS = 15_000;
+const DAEMON_EXIT_WAIT_MS = 5_000;
+const WORKSPACE_PROJECT = PROJECTS[0].name;
+
+const layout = captureLayout(process.env.SESSIONPLANE_SHOTS_ROOT || SCRATCH_ROOT);
+const realDaemonFile = path.join(os.homedir(), DAEMON_STATE_DIR, DAEMON_FILE);
+
+function sh(cmd, args, opts = {}) {
+  const res = spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+  if (res.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed:\n${res.stdout}\n${res.stderr}`);
+  return res.stdout;
+}
+
+function readPid(file) {
+  try { return parseDaemonRecord(fs.readFileSync(file, 'utf8')).pid; } catch { return undefined; }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function isAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+function ensureSessions() {
+  console.log('Ensuring demo sessions (cached runs are free)...');
+  sh('node', [SESSIONS_SCRIPT], { stdio: ['ignore', 'inherit', 'inherit'] });
+}
+
+function buildAndInstall() {
+  console.log('Building and packaging the extension...');
+  sh('pnpm', ['-r', 'build'], { cwd: REPO_ROOT });
+  for (const f of fs.readdirSync(EXTENSION_DIR)) if (f.endsWith('.vsix')) fs.rmSync(path.join(EXTENSION_DIR, f));
+  sh('pnpm', ['--filter', 'sessionplane', 'package'], { cwd: REPO_ROOT });
+  const vsix = fs.readdirSync(EXTENSION_DIR).find((f) => f.endsWith('.vsix'));
+  if (!vsix) throw new Error('No .vsix produced');
+  fs.mkdirSync(layout.extensionsDir, { recursive: true });
+  fs.mkdirSync(layout.outDir, { recursive: true });
+  const out = sh(path.join(CODE_APP, CODE_CLI_REL), installArgs(layout, path.join(EXTENSION_DIR, vsix)));
+  console.log(out.trim());
+}
+
+async function findSidebarFrame(page) {
+  const names = PROJECTS.map((p) => p.name);
+  const deadline = Date.now() + SIDEBAR_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    for (const frame of page.frames()) {
+      let text = '';
+      try { text = await frame.evaluate(() => document.body?.innerText ?? ''); } catch { continue; }
+      if (showsAllProjects(text, names)) return frame;
+    }
+    await sleep(POLL_MS);
+  }
+  throw new Error('Sidebar webview never showed all demo projects');
+}
+
+function stopScratchDaemon() {
+  const pid = readPid(layout.daemonFile);
+  if (pid === undefined) { console.log('No scratch daemon record to stop.'); return; }
+  if (!isAlive(pid)) { console.log(`Scratch daemon pid ${pid} already exited.`); return; }
+  const command = sh('ps', ['-p', String(pid), '-o', 'command=']).trim();
+  if (!isDaemonCommand(command)) throw new Error(`pid ${pid} is not the SessionPlane daemon: ${command}`);
+  console.log(`Stopping scratch daemon pid ${pid}: ${command}`);
+  process.kill(pid, 'SIGTERM');
+}
+
+async function waitForDaemonExit(pid) {
+  const deadline = Date.now() + DAEMON_EXIT_WAIT_MS;
+  while (isAlive(pid) && Date.now() < deadline) await sleep(POLL_MS);
+  console.log(isAlive(pid) ? `Scratch daemon pid ${pid} still alive` : `Scratch daemon pid ${pid} is gone`);
+}
+
+// The profile dirs hold real paths (VS Code logs), so they are removed before the session
+// privacy scan runs on the scratch root and again once the capture is done.
+// The scratch daemon also clones codex plugins into HOME/.codex, and VS Code writes HOME/Library.
+function removeProfileDirs() {
+  for (const dir of [layout.userDataDir, layout.extensionsDir, layout.stateDir, ...layout.homeRuntimeDirs]) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Playwright's close() can hang once the window is gone, so it is raced against a timeout and
+// the launched pid is stopped by number (after confirming it is the scratch instance) if needed.
+async function closeApp(app, pid) {
+  const closed = await Promise.race([app.close().then(() => true, () => true), sleep(CLOSE_TIMEOUT_MS).then(() => false)]);
+  if (closed) { console.log('VS Code closed via Playwright'); return; }
+  if (!isAlive(pid)) { console.log(`VS Code pid ${pid} already exited; Playwright close hung`); return; }
+  const command = sh('ps', ['-p', String(pid), '-o', 'command=']);
+  if (!command.includes(layout.userDataDir)) throw new Error(`pid ${pid} is not the scratch VS Code: ${command}`);
+  console.log(`Playwright close timed out; stopping scratch VS Code pid ${pid}`);
+  process.kill(pid, 'SIGTERM');
+}
+
+async function main() {
+  removeProfileDirs();
+  ensureSessions();
+  buildAndInstall();
+
+  const realPidBefore = readPid(realDaemonFile);
+  fs.rmSync(layout.stateDir, { recursive: true, force: true });
+  const workspace = path.join(layout.projectsDir, WORKSPACE_PROJECT);
+
+  const app = await electron.launch({
+    executablePath: path.join(CODE_APP, CODE_BINARY_REL),
+    args: launchArgs(layout, workspace),
+    env: launchEnv(process.env, layout),
+    timeout: LAUNCH_TIMEOUT_MS,
+  });
+  const appPid = app.process().pid;
+  console.log(`Launched a new VS Code process, pid ${appPid}`);
+  let scratchPid;
+  try {
+    const page = await app.firstWindow();
+    await page.setViewportSize(WINDOW_SIZE);
+    const tab = page.locator(ACTIVITY_TAB_SELECTOR);
+    await tab.waitFor({ timeout: LAUNCH_TIMEOUT_MS });
+    const selected = await tab.evaluate((el) => el.closest('.action-item')?.classList.contains('checked'));
+    if (!selected || !(await page.locator(SIDEBAR_SELECTOR).isVisible())) await tab.click();
+    await page.locator(SIDEBAR_SELECTOR).waitFor({ state: 'visible', timeout: LAUNCH_TIMEOUT_MS });
+    const frame = await findSidebarFrame(page).catch(async (err) => {
+      await page.screenshot({ path: path.join(layout.outDir, 'debug.png') });
+      throw err;
+    });
+    await sleep(SETTLE_MS);
+    await page.locator(SIDEBAR_SELECTOR).screenshot({ path: layout.sidebarShot });
+    console.log(`Saved ${layout.sidebarShot}`);
+    console.log(`Sidebar frame text:\n${(await frame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
+
+    scratchPid = readPid(layout.daemonFile);
+    if (scratchPid === undefined) throw new Error(`No scratch daemon record at ${layout.daemonFile}`);
+    console.log(`Scratch daemon record ${layout.daemonFile}: pid ${scratchPid}`);
+    if (scratchPid === realPidBefore) throw new Error('Scratch daemon pid equals the real daemon pid');
+  } finally {
+    await closeApp(app, appPid);
+    if (scratchPid !== undefined || fs.existsSync(layout.daemonFile)) {
+      stopScratchDaemon();
+      if (scratchPid !== undefined) await waitForDaemonExit(scratchPid);
+    }
+    removeProfileDirs();
+  }
+  const realPidAfter = readPid(realDaemonFile);
+  console.log(`Real daemon pid before/after: ${realPidBefore} / ${realPidAfter} (${realPidBefore === realPidAfter ? 'untouched' : 'CHANGED'})`);
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });
