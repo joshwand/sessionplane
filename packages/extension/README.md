@@ -4,4 +4,4 @@ A command center for your coding-agent harnesses, such as Claude Code and Codex,
 
 Session chats use VS Code's native Find widget (`Cmd+F` / `Ctrl+F`), which searches the messages currently rendered in the virtualized chat window. Use the sidebar transcript search when you need to search the full persisted session history.
 
-Install it from the VSIX attached to each release on the [GitHub Releases page](https://github.com/joshwand/vsagent/releases). See the [repository README](https://github.com/joshwand/vsagent#readme) for requirements, installation, a quick start and privacy details.
+Install it from the VSIX attached to each release on the [GitHub Releases page](https://github.com/joshwand/sessionplane/releases). See the [repository README](https://github.com/joshwand/sessionplane#readme) for requirements, installation, a quick start and privacy details.
