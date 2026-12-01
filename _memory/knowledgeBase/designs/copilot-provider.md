@@ -1,8 +1,8 @@
 # Copilot provider
 
 Status: approved 2026-12-01 (TASK-160.2). Subtask 1 (TASK-160.3: flag, SDK wrapper,
-pool, bundling) is implemented on an unmerged branch awaiting review; no Copilot code is
-on main yet. Evidence: the TASK-160.1 spike
+pool, bundling) is implemented and merged into the integration branch `task-160-integration`
+(section 10); no Copilot code is on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -464,6 +464,16 @@ advertises `capabilities.copilotProvider` only when on.
 | 14 | Lifecycle and recoverable errors | 3, 13 | `runners/copilot.ts`, `idle-release.ts` wiring, `server.ts` detach paths, shutdown | `session.error` keeps the runner attached and the next send clears it; a runtime crash detaches and sends `user-not-available` for parked permissions; IdleRelease stops after the grace period and the next send resumes; shutdown leaves no runtime processes. |
 | 15 | Commands, attachments, search | 13 | `commands.ts`, `server.ts` attachment guards, new `copilot-search.ts`, webview composer gating | `/compact` and `/rename` work on attached idle sessions; images arrive as blobs and file attachments behave as verified or stay hidden; search hits jump to the matching item. |
 | 16 | Acceptance and docs | all | `docs/copilot-acceptance.md`, this design, `_memory/basicTruths/systemArchitecture.md` | A manual Extension Host checklist passes against a real account; the parity table matches what shipped; basic truths describe the Copilot runner, pool, feed and status; the flag default is decided. |
+
+**Integration branch.** All Copilot code accumulates on the long-running branch
+`task-160-integration` (worktree `.claude/worktrees/task-160-integration`), which merges
+into `main` once, after every subtask is complete. Each subtask runs on its own
+worktree branch started from the tip of `task-160-integration` (agent worktrees default
+to `origin/main`, so a brief must have the agent move onto the integration tip first),
+and merges back into `task-160-integration` after review. Merge `main` into the
+integration branch periodically to limit drift. Design and memory edits stay on
+`main`. `systemArchitecture.md` describes Copilot only once the integration branch
+reaches `main`; until then this design carries the delivered facts.
 
 **Parallel and sequencing notes.** After subtask 1, subtask 10 runs alongside 2. After
 2, subtasks 3, 4, 5 and 6 run in parallel (they touch `runners/copilot.ts`,
