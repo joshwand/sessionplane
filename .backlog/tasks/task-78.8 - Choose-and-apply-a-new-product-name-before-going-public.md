@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-12-01T19:49:10Z'
+updated_date: '2026-12-01T20:08:13Z'
 labels: []
 dependencies: []
 references:
@@ -26,17 +26,17 @@ The name "vsagent" conflicts with Microsoft VS Code brand guidelines (https://co
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The user has chosen a new product name that does not reference VS Code, Visual Studio or any other editor, and it is confirmed unused as a VS Code Marketplace extension name and displayName and as a GitHub repository name
-- [ ] #2 Only the VS Code extension listing (manifest displayName and description) uses the "[Name] for Visual Studio Code" form; the daemon, protocol and shared packages, the state directory, the repository and the README use the bare product name
-- [ ] #3 Settings keys, command IDs, view IDs, workspace package names, the state directory and user-visible strings use the new name, and a repository-wide search for the old name finds only intentional historical references
-- [ ] #4 Existing local state and settings under the old name are migrated or the user has explicitly accepted dropping them
-- [ ] #5 The workspace build and test suite pass and a packaged VSIX installs and runs under the new name
+- [x] #1 The user has chosen a new product name that does not reference VS Code, Visual Studio or any other editor, and it is confirmed unused as a VS Code Marketplace extension name and displayName and as a GitHub repository name
+- [x] #2 Only the VS Code extension listing (manifest displayName and description) uses the "[Name] for Visual Studio Code" form; the daemon, protocol and shared packages, the state directory, the repository and the README use the bare product name
+- [x] #3 Settings keys, command IDs, view IDs, workspace package names, the state directory and user-visible strings use the new name, and a repository-wide search for the old name finds only intentional historical references
+- [x] #4 Existing local state and settings under the old name are migrated or the user has explicitly accepted dropping them
+- [x] #5 The workspace build and test suite pass and a packaged VSIX installs and runs under the new name
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -95,6 +95,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 3b merged to main (worktree-agent-a38a2a46e0fe0f497 at 5b2d8c8). Review blocker fixed before merge: the Extension Host runner used the real home because DaemonClient ignores SESSIONPLANE_HOME (TASK-152); it now runs VS Code with a temp HOME plus --use-mock-keychain. The first temp-HOME runs (without the flag) raised a macOS 'Keychain Not Found' dialog, which the user cancelled; an orchestrator run with the flag, watched by the user, showed no keychain dialog. ~/.sessionplane confirmed absent after all runs. Orchestrator full suite on the branch: 85/75/259/1195/1349 (+5 skipped)/770, no failures; Extension Host test exit 0. Agent saw one unexplained 'did not record all three scopes' failure that then passed three times; the assertion now prints the flags. Memory: systemArchitecture.md gains a Legacy settings import paragraph. Next: step 5 (user-facing text and docs, plus SessionOrigin 'vsagent' to 'sessionplane').
 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 5 merged to main: 5b (worktree-agent-aff261ef71ff139bb at f00baf0, docs/scripts/.github/spikes text, verify-cloud VSIX and screenshot names) and 5a (worktree-agent-a049d9bc7ce15a54b at 35d3265, packages text, log lines, markdownDescriptions, Codex clientInfo, SessionOrigin 'vsagent' -> 'sessionplane'; the origin value is computed at publish time and never persisted). Orchestrator checks: 5a every changed line is a pure name swap; build passes; counts identical to main (85/75/259/1195/1349+5/770). 5b diff read in full; relative links resolve. No conflicts between the two. AGENTS.md retitled on main. User decisions: both LICENSE files use 'SessionPlane contributors'; rename the E2B template vsagent-verify to sessionplane-verify and rebuild it; rename the webview harness mock project to a neutral demo name. These three go to a follow-up brief (5c). Remaining intentional vsagent references: GitHub repo URLs (step 6), legacy migration code and tests, transcript scrub logic matching the literal name, recorded fixtures.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 6 done. 6a merged (repository URLs -> joshwand/sessionplane); 6b memory pass committed on main as 290161a (22 files, design renamed to sessionplane-plan.md). User renamed the GitHub repo; origin set to git@github.com:joshwand/sessionplane.git and reachable (local main not pushed). Old E2B template vsagent-verify deleted; sessionplane-verify is the only template. Orchestrator full run on main: build passes; 85/75/259/1195/1349 (+5 skipped)/770, no failures; sessionplane-0.5.0.vsix packaged (2.3 MB). User uninstalled joshwand.vsagent, installed the VSIX and reported success. Verified on the machine: ~/.vsagent is gone and ~/.sessionplane holds the migrated state (read-state, task-registry, model-shortlist, profile-fallback-history, jobs); the running daemon (pid 53737) is joshwand.sessionplane-0.5.0/dist/daemon.mjs; user settings.json now has sessionplane.codex.defaultModel, sessionplane.defaultPermissionMode and sessionplane.providerProfiles alongside the old vsagent.* entries; joshwand.vsagent is listed in VS Code's .obsolete. Remaining intentional vsagent references: migration code and tests, transcript scrub logic, spikes/agent-host/probe.mjs clientInfo, historical memory/backlog records.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -110,3 +112,9 @@ starting: recording the chosen name (SessionPlane) and drafting the rename plan
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[9301883a-fea1-4c26-942f-6424d74368d2] Renamed the product from vsagent to SessionPlane before the public flip. The user chose the name for its editor-neutral, descriptive sense (a control plane for coding-agent sessions) and for domain availability (.io/.sh/.ai/.dev/.app free; .com taken; not registered yet). Applied in sequenced, reviewed worktree steps: workspace packages @sessionplane/*; daemon state dir ~/.sessionplane, SESSIONPLANE_* env vars and runtime prefixes with a clean break; a one-time daemon migration of ~/.vsagent that refuses while anything from the old install is alive and reports the reason in VS Code; extension ID joshwand.sessionplane with displayName 'SessionPlane for Visual Studio Code' and sessionplane.* commands, settings, views and URI schemes; a one-time per-scope import of vsagent.* settings; product text, the SessionOrigin wire value, LICENSE holder, E2B template sessionplane-verify; repo URLs and the GitHub repo rename. Extension-scoped globalState, secrets and webview localStorage (pinned/archived sessions, provider keys, prompt history) were dropped by user decision. Verification: full suite on main with no failures, packaged VSIX installed by the user, state and settings migration confirmed on the real machine. Docs updated: systemArchitecture.md, repoStructure.md, theTechContext.md, projectScope.md, productContext.md, daemon-lifecycle.md (legacy migration section) and the other affected designs; sessionplane-plan.md replaces vsagent-plan.md. Follow-ups not started: TASK-152 (extension ignores SESSIONPLANE_HOME), TASK-42 (Sidebar clock midnight flake), domain registration, pushing main to the renamed remote.
+<!-- SECTION:FINAL_SUMMARY:END -->
