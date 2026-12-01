@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live check for the host-side entry: create a vsagent-verify sandbox, spawn the
+// Live check for the host-side entry: create a sessionplane-verify sandbox, spawn the
 // host MCP server on this machine as a stdio server pointed at it, drive a
 // terminal through MCP, and time each tool.
 // Usage: pnpm build:verify-mcp-host && node --env-file="$HOME/.apikeys" scripts/verify-cloud/mcp/host-live-check.mjs
