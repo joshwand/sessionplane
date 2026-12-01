@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T18:21:00Z'
-updated_date: '2026-12-01T21:15:59Z'
+updated_date: '2026-12-01T22:24:11Z'
 labels: []
 dependencies:
   - TASK-78.3
@@ -22,10 +22,10 @@ The repo has no images. Public readers need to see the sidebar and chat UI. Scre
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Screenshots exist for the session sidebar, a streaming chat showing tool calls and a diff, a permission card, the settings editor, and the background-work dock
-- [ ] #2 No screenshot shows personal session content, real home paths, account names or credentials
-- [ ] #3 Images live under docs/images/ and are size-optimized
-- [ ] #4 The README embeds the images with alt text
+- [ ] #1 No screenshot shows personal session content, real home paths, account names or credentials
+- [ ] #2 Images live under docs/images/ and are size-optimized
+- [ ] #3 The README embeds the images with alt text
+- [ ] #4 Screenshots exist for the session sidebar, a chat showing tool calls and a diff, a permission card, and the settings editor (background-work dock dropped by user decision; chat comes from a cached session, not mid-stream)
 <!-- AC:END -->
 
 ## Definition of Done
@@ -38,6 +38,8 @@ The repo has no images. Public readers need to see the sidebar and chat UI. Scre
 
 <!-- SECTION:NOTES:BEGIN -->
 [bd367283-2052-4d8e-860e-cea2082be935] Integration rule from the user: subtask code merges into branch task-78.4-screenshots; that branch merges into main only when all subtasks are complete. TASK-78.4.1 merged to main (2adef2b) before this rule.
+
+[bd367283-2052-4d8e-860e-cea2082be935] User decisions: drop the background-work dock shot (dock never appeared for agent-started background Bash or a background subagent, despite m3-detached-work.md section 10); chat shot renders a cached finished session.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
