@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:33:40Z'
-updated_date: '2026-12-01T21:33:52Z'
+updated_date: '2026-12-01T21:46:06Z'
 labels:
   - m3
   - detached
@@ -39,6 +39,13 @@ The fix: treat the spawn's tool result as evidence too. An async launch result (
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[a853beb6-c3a6-4c68-8504-8c67dc913cb5 / worktree agent aae6fd88] 3ef5c67 on worktree-agent-aae6fd88c9f299273: observationFor treats structured toolUseResult isAsync/async_launched (matched by tool_use_id and owner) as background/non-blocking; 6 new tests.
+[a853beb6-c3a6-4c68-8504-8c67dc913cb5] Orchestrator verification: pnpm -r build ok; pnpm -r test passes (protocol 85, session-view 75, transcript 259, webview 1195, daemon 1354 + 5 skipped, extension 770). Ran the fixed discovery against real transcripts 321db12a and a853beb6 cut just after each async launch: all 8 launches classify background/non-blocking (before the fix, all unknown). A re-scan of the full transcripts still returns unknown for every agent, including flagged ones, because discovery reads only 32KB head + 32KB tail; the registry keeps a lifetime learned earlier (task-service.ts), so live classification works, but an agent first seen after its spawn has scrolled out of the tail window stays unknown. Awaiting user approval to merge.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
