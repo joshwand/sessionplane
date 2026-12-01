@@ -1,6 +1,6 @@
 # Copilot provider
 
-Status: proposed, awaiting approval (TASK-160.2). Evidence: the TASK-160.1 spike
+Status: approved 2026-12-01 (TASK-160.2); implementation not started. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -411,7 +411,9 @@ Other risks:
 - **ACP alternative.** If GitHub deprecates the SDK in favour of ACP, TASK-9.8 is the
   fallback.
 
-## 10. Implementation breakdown (proposed subtasks of TASK-160)
+## 10. Implementation breakdown (subtasks of TASK-160)
+
+Row N is backlog task TASK-160.(N+2): row 1 is TASK-160.3, row 16 is TASK-160.18.
 
 Each fits one brief of about 40 tool calls. Feature flag: `sessionplane.copilot.enabled`
 (default false), forwarded to the daemon as `SESSIONPLANE_COPILOT=1`; the daemon
