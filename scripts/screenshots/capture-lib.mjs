@@ -37,7 +37,14 @@ export const DAEMON_COMMAND_MARKER = 'daemon';
 // Live steps start real sessions against the Anthropic API and need the key and a cheap model.
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 export const API_KEY_PREFIX = 'sk-ant';
+// Project the new-session picker is answered with; its live session files are removed after the run.
+export const LIVE_PROJECT_NAME = 'todo-cli';
+// Claude Code caches third-party plugin marketplace metadata under .claude/plugins (repository URLs
+// containing the substring of a username). It holds no user data and is deleted after the live run.
+export const LIVE_SCAN_SKIP_DIRS = ['node_modules', '.git', 'plugins'];
+export const FOLLOW_UP_PICKER_COUNT = 2;
 export const LIVE_MODEL = 'haiku';
+export const CLOSE_ALL_EDITORS_COMMAND_TITLE = 'View: Close All Editors';
 export const NEW_SESSION_COMMAND_TITLE = 'SessionPlane: New Session';
 // Settings written into the scratch user profile for live runs only.
 export const LIVE_SETTINGS_FILE_REL = path.join('User', 'settings.json');
@@ -45,12 +52,13 @@ export const PERMISSION_MODE_ASKING = 'default';
 export const LIVE_STEP_TIMEOUT_MS = 120_000;
 export const COMPOSER_SELECTOR = 'textarea';
 export const BLOCKING_BAR_SELECTOR = '.blocking-bar';
+export const PERMISSION_DENY_SELECTOR = '.blocking-bar button.deny';
 export const PERMISSION_ALLOW_SELECTOR = '.blocking-bar button.allow';
 export const DOCK_SELECTOR = '#background-work-dock';
 export const DOCK_ROW_SELECTOR = '.background-work-row';
 export const APP_ROOT_SELECTOR = '.app';
-export const PERMISSION_PROMPT = 'Use the Bash tool to run exactly this command and nothing else: ls -la';
-export const DOCK_PROMPT = 'Use the Bash tool with run_in_background set to true to run: sleep 300. Do not wait for it; reply "started" right away.';
+export const PERMISSION_PROMPT = 'Use the Bash tool to run exactly this command and nothing else: touch notes.txt';
+export const DOCK_PROMPT = 'Use the Agent tool with run_in_background set to true to start a general-purpose subagent whose task is to run `sleep 90` with Bash and then reply "done". Do not wait for it; reply "started" right away.';
 // Live shots are written here first and promoted to the final name after the privacy scan.
 export const PENDING_DIR_NAME = '.pending';
 
