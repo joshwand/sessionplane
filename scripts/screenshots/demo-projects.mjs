@@ -2,9 +2,12 @@
 
 export const MODEL = 'haiku';
 export const SCRATCH_ROOT = '/tmp/sessionplane-shots';
-export const CLAUDE_TOOLS = 'Read,Edit,Write,Glob,Grep,Bash(ls:*),Bash(cat:*),Bash(node:*),Bash(python3:*)';
+export const CLAUDE_TOOLS = 'Read,Edit,Write,Glob,Grep,Bash(cat:*),Bash(node:*),Bash(python3:*)';
+// acceptEdits auto-approves read-only shell commands, so commands whose output shows the
+// local account (file owners, user ids) must be denied explicitly.
+export const DISALLOWED_TOOLS = 'Bash(ls:*),Bash(stat:*),Bash(id:*),Bash(whoami:*),Bash(find:*)';
 export const PERMISSION_MODE = 'acceptEdits';
-export const MAX_TURNS = '8';
+export const MAX_TURNS = '20';
 export const SESSION_TIMEOUT_MS = 180_000;
 export const GIT_IDENTITY = { name: 'Demo Author', email: 'demo@example.com' };
 

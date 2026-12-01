@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
-  MODEL, SCRATCH_ROOT, CLAUDE_TOOLS, PERMISSION_MODE, MAX_TURNS,
+  MODEL, SCRATCH_ROOT, CLAUDE_TOOLS, DISALLOWED_TOOLS, PERMISSION_MODE, MAX_TURNS,
   SESSION_TIMEOUT_MS, GIT_IDENTITY, PROJECTS,
 } from './demo-projects.mjs';
 import { scratchLayout, encodeProjectDir, scanTree } from './demo-sessions-lib.mjs';
@@ -83,7 +83,7 @@ function createProject(p) {
 
 function recordSession(p, prompt) {
   const args = ['-p', prompt, '--model', MODEL, '--permission-mode', PERMISSION_MODE,
-    '--allowedTools', CLAUDE_TOOLS, '--max-turns', MAX_TURNS, '--output-format', 'json'];
+    '--allowedTools', CLAUDE_TOOLS, '--disallowedTools', DISALLOWED_TOOLS, '--max-turns', MAX_TURNS, '--output-format', 'json'];
   const out = run('claude', args, projectDir(p), { timeout: SESSION_TIMEOUT_MS });
   let sid = 'unknown';
   try { sid = JSON.parse(out).session_id ?? sid; } catch { /* output is informational only */ }
