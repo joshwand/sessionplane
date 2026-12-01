@@ -10,7 +10,7 @@ import type { ModelChoice } from '../src/bridge.js';
  */
 export const session: Session = {
   sessionId: 'harness-session',
-  project: { rootPath: '/Users/dev/vsagent', name: 'vsagent' },
+  project: { rootPath: '/Users/dev/demo-app', name: 'demo-app' },
   title: 'Permission protocol refactor',
   status: 'running',
   liveness: 'attached',
@@ -21,7 +21,7 @@ export const session: Session = {
   contextUsage: { usedTokens: 96_000, maxTokens: 200_000 },
   costUsd: 1.18,
   diffStat: { added: 24, removed: 2, files: 12 },
-  transcriptPath: '/Users/dev/.claude/projects/vsagent/harness.jsonl',
+  transcriptPath: '/Users/dev/.claude/projects/demo-app/harness.jsonl',
 };
 
 export const models: ModelChoice[] = [
@@ -72,12 +72,12 @@ export const items: ChatItem[] = [
     kind: 'tool',
     id: 't1',
     name: 'Edit',
-    input: { file_path: '/Users/dev/vsagent/packages/protocol/src/decode.ts' },
+    input: { file_path: '/Users/dev/demo-app/packages/protocol/src/decode.ts' },
     status: 'ok',
     timestamp: '2026-08-15T18:02:00.000Z',
     completedAt: '2026-08-15T18:02:01.000Z',
     file: {
-      filePath: '/Users/dev/vsagent/packages/protocol/src/decode.ts',
+      filePath: '/Users/dev/demo-app/packages/protocol/src/decode.ts',
       structuredPatch: [
         {
           oldStart: 41,
