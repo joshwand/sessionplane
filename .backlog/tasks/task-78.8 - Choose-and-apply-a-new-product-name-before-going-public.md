@@ -1,11 +1,11 @@
 ---
 id: TASK-78.8
 title: Choose and apply a new product name before going public
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-12-01T20:08:13Z'
+updated_date: '2026-12-01T20:08:44Z'
 labels: []
 dependencies: []
 references:
