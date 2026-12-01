@@ -48,7 +48,7 @@ export const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Where vsagent puts the worktrees it manages, relative to a repo root. Each
+ * Where SessionPlane puts the worktrees it manages, relative to a repo root. Each
  * one is a full second checkout of the repo, so walking into it from the main
  * checkout would offer every file twice and mention paths belonging to another
  * session's cwd.

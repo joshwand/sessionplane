@@ -255,7 +255,7 @@ class AsyncQueue<T> implements AsyncIterable<T> {
  * not a project's. `persistSession: false` (sdk.d.ts: "Sessions will not be
  * saved to ~/.claude/projects/ and cannot be resumed later") stops this
  * fetch from ever writing a transcript file, so it can never appear as a
- * session vsagent would list.
+ * session SessionPlane would list.
  *
  * `timeoutMs` bounds the whole fetch, including cleanup: on expiry the
  * passed-in `AbortController` is aborted first (Options.abortController:
@@ -677,7 +677,7 @@ export class ClaudeSdkRunner implements Runner {
       const timer = setTimeout(() => {
         finish({
           behavior: 'deny',
-          message: 'vsagent: permission request timed out with no user response',
+          message: 'SessionPlane: permission request timed out with no user response',
         });
       }, PERMISSION_TIMEOUT_MS);
       const onAbort = (): void => {

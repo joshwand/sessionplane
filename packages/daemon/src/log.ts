@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 
 import type { DaemonEnv } from './env.js';
 
-/** Log file name inside the vsagent state directory. */
+/** Log file name inside the SessionPlane state directory. */
 const LOG_FILE = 'daemon.log';
 
 /** Kept previous generation, rotated into when the live file fills up. */
@@ -36,7 +36,7 @@ export function daemonLogPath(env: DaemonEnv): string {
  * the previous daemon's as daemon.log.1. Starting over is what bounds the
  * file; keeping one generation is what lets a crash still be read after the
  * next spawn, which is the case this file exists for — the extension respawns
- * the daemon the moment a user touches vsagent again, and a log that truncated
+ * the daemon the moment a user touches SessionPlane again, and a log that truncated
  * on start would have wiped the crash before anyone looked.
  *
  * Both the entry point and the server call this. A repeat call for the same

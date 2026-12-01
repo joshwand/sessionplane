@@ -117,7 +117,7 @@ export class CodexAppServerTransport {
     }
 
     const result = await this.request('initialize', {
-      clientInfo: { name: 'vsagent', title: 'vsagent', version: '0.0.1' },
+      clientInfo: { name: 'sessionplane', title: 'SessionPlane', version: '0.0.1' },
       capabilities: { experimentalApi: true, requestAttestation: false },
     } satisfies InitializeParams) as InitializeResponse;
     const version = result.userAgent?.match(/(?:codex[^/ ]*[ /])?(\d+\.\d+\.\d+)/)?.[1];

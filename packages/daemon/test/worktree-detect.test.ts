@@ -1,6 +1,6 @@
-// Recognising the checkout a session's cwd sits in. vsagent's own worktrees
+// Recognising the checkout a session's cwd sits in. SessionPlane's own worktrees
 // live at <repo>/.claude/worktrees/<name> and are settled by the path alone,
-// but a worktree made outside vsagent — `git worktree add` in a terminal, put
+// but a worktree made outside SessionPlane — `git worktree add` in a terminal, put
 // wherever the user wanted it — has nothing in its path to recognise. What it
 // does have is a `.git` file naming the repo's git directory, which is what
 // this reads. Without it such a session registers under its own cwd and the
@@ -71,7 +71,7 @@ afterAll(() => {
 });
 
 describe('locateWorktree', () => {
-  it('reads the repo out of a worktree git made outside vsagent', () => {
+  it('reads the repo out of a worktree git made outside SessionPlane', () => {
     expect(locateWorktree(EXTERNAL)).toEqual({ worktreePath: EXTERNAL, repoRootPath: REPO });
   });
 
@@ -111,7 +111,7 @@ describe('locateWorktree', () => {
     expect(locateWorktree(join(fixtureRoot, 'loose'))).toBeUndefined();
   });
 
-  // The path convention answers for vsagent's own worktrees with no
+  // The path convention answers for SessionPlane's own worktrees with no
   // filesystem call, which is also what lets it answer for one whose
   // directory has since been removed.
   it('recognises a managed worktree by its path, with nothing on disk', () => {

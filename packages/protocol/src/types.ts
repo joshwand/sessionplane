@@ -37,7 +37,7 @@ export type SessionStatus =
   | 'unknown';
 
 /** Who owns the live process for this session, if any. */
-export type SessionOrigin = 'vsagent' | 'external';
+export type SessionOrigin = 'sessionplane' | 'external';
 
 export type SessionLiveness =
   | 'attached' // we host an SDK runner for it

@@ -139,7 +139,7 @@ describe('ClaudeSdkRunner failed result diagnostics', () => {
   });
 });
 
-// TASK-102: denying a pending permission on vsagent's own interrupt() gives
+// TASK-102: denying a pending permission on SessionPlane's own interrupt() gives
 // the CLI an abort reason of 'permission-stop', which the CLI (v2.1.283)
 // reports as a turn-ending result of subtype 'error_during_execution' rather
 // than a plain abort. That result arrives on the consume loop after
@@ -166,7 +166,7 @@ function setStatusDirectly(runner: ClaudeSdkRunner, status: string): void {
 }
 
 describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () => {
-  it('treats error_during_execution as an ordinary interrupt when it follows a vsagent interrupt with a pending permission', async () => {
+  it('treats error_during_execution as an ordinary interrupt when it follows a SessionPlane interrupt with a pending permission', async () => {
     const { runner, statuses } = capture();
     runner.send('turn');
     setStatusDirectly(runner, 'idle'); // what interrupt() itself already did
@@ -190,7 +190,7 @@ describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () 
     ]);
   });
 
-  it('still surfaces error_during_execution as an error when no vsagent interrupt preceded it', async () => {
+  it('still surfaces error_during_execution as an error when no SessionPlane interrupt preceded it', async () => {
     const { runner, statuses } = capture();
     runner.send('turn');
     await consume(runner, [

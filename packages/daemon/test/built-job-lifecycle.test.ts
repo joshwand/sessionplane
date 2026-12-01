@@ -44,16 +44,16 @@ const FAKE_CLAUDE_EXECUTABLE = '/usr/bin/false';
 async function launch(root: string) {
   const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
   const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
-  const env = { PATH: process.env.PATH!, SESSIONPLANE_HOME: join(root, 'vsagent'), SESSIONPLANE_CLAUDE_DIR: join(root, 'claude'), SESSIONPLANE_CLAUDE_STATE_FILE: join(root, 'claude.json'), SESSIONPLANE_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), SESSIONPLANE_FAKE_CODEX_ROOT: join(root, 'fake'), SESSIONPLANE_CODEX_EXECUTABLE: fake, SESSIONPLANE_CLAUDE_EXECUTABLE: FAKE_CLAUDE_EXECUTABLE, SESSIONPLANE_DETACHED_JOBS: '1', SESSIONPLANE_DEBUG_RUNNER: '1' };
+  const env = { PATH: process.env.PATH!, SESSIONPLANE_HOME: join(root, 'sessionplane'), SESSIONPLANE_CLAUDE_DIR: join(root, 'claude'), SESSIONPLANE_CLAUDE_STATE_FILE: join(root, 'claude.json'), SESSIONPLANE_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), SESSIONPLANE_FAKE_CODEX_ROOT: join(root, 'fake'), SESSIONPLANE_CODEX_EXECUTABLE: fake, SESSIONPLANE_CLAUDE_EXECUTABLE: FAKE_CLAUDE_EXECUTABLE, SESSIONPLANE_DETACHED_JOBS: '1', SESSIONPLANE_DEBUG_RUNNER: '1' };
   const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push({ root, child });
   let stderr = ''; child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
-  let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'vsagent', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
+  let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'sessionplane', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
   const socket = new WebSocket(`ws://127.0.0.1:${info.port}/rpc?token=${info.token}`); await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
   let id = 0; const waiters = new Map<number, (x: any) => void>(); socket.on('message', raw => { const v = JSON.parse(String(raw)); if (v.id !== undefined) { const waiter = waiters.get(v.id); waiters.delete(v.id); waiter?.(v); } });
   return { child, stderr: () => stderr, close: () => { socket.close(); for (const waiter of waiters.values()) waiter({ error: { message: 'fixture socket closed' } }); waiters.clear(); }, call(method: string, params: any = {}) { const request = ++id; socket.send(JSON.stringify({ jsonrpc: '2.0', id: request, method, params })); return new Promise<any>((resolve, reject) => { const timer = setTimeout(() => { waiters.delete(request); reject(new Error(`${method} timeout`)); }, 4000); waiters.set(request, v => { clearTimeout(timer); resolve(v); }); }); } };
 }
 async function cleanupRoot(root: string) {
-  const jobs = join(root, 'vsagent', 'jobs');
+  const jobs = join(root, 'sessionplane', 'jobs');
   const errors: unknown[] = [];
   for (const id of existsSync(jobs) ? readdirSync(jobs) : []) {
     const descriptor = join(jobs, id, 'supervisor.json'); if (!existsSync(descriptor)) continue;
@@ -143,7 +143,7 @@ describe('built daemon detached-job lifecycle', () => {
     let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual);
     const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "process.stdout.write('completion-marker\\n');process.exit(7)"] } }); const job = spawned.result.job;
     await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), exit: { code: 7 }, completion: { state: 'pending' } }), eventual);
-    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(0);
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('SessionPlane job completion result')).length).toBe(0);
 
     const second = await restart(root, first);
     await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), eventual);
@@ -153,31 +153,31 @@ describe('built daemon detached-job lifecycle', () => {
     // fixture deliberately makes the originating turn idle.
     await pause(200);
     await expect(second.call('sessions.subscribe', { sessionId })).resolves.toMatchObject({ result: { session: { status: 'running' } } });
-    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(0);
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('SessionPlane job completion result')).length).toBe(0);
     await expect(second.call('jobs.get', { jobId: job.jobId })).resolves.toMatchObject({ result: { job: { completion: { state: 'pending' } } } });
     finishFakeTurn(root, sessionId);
     try {
-      await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1), eventual);
+      await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('SessionPlane job completion result')).length).toBe(1), eventual);
     } catch (error) {
       const completion = await second.call('jobs.get', { jobId: job.jobId });
       const session = await second.call('sessions.subscribe', { sessionId });
       const fake = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId);
       throw new Error(`completion dispatch diagnostics ${JSON.stringify({ completion: completion.result?.job?.completion, session: session.result?.session, activeTurnId: fake?.activeTurnId, turns: fake?.turns?.map((turn: any) => ({ id: turn.id, status: turn.status, text: turn.items?.map((item: any) => item.content?.map((part: any) => part.text).join('')).join('\n') })), stderr: second.stderr() })}`, { cause: error });
     }
-    const failedText = fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))!;
+    const failedText = fakeUserTexts(root, sessionId).find((text) => text.startsWith('SessionPlane job completion result'))!;
     expect(failedText).toContain(`job=${job.label} id=${job.jobId}`); expect(failedText).toContain('exitCode=7'); expect(failedText).toContain('completion-marker');
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }, eventual); finishFakeTurn(root, sessionId);
     await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }), eventual);
     const third = await restart(root, second);
     await vi.waitFor(async () => expect((await third.call('sessions.resume', { sessionId })).result).toBeDefined(), eventual);
     await pause(250);
-    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1);
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('SessionPlane job completion result')).length).toBe(1);
     third.close();
   }, 35_000);
   it('delivers empty, already-sampled, and stopped opted-in child outcomes through public RPCs', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sessionplane-built-terminal-results-')); roots.push(root); const daemon = await launch(root);
     const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
-    const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result'));
+    const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('SessionPlane job completion result'));
     const finishCompletion = async (count: number) => {
       await vi.waitFor(() => expect(completionTexts()).toHaveLength(count), eventual);
       await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual);

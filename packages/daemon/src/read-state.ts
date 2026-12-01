@@ -1,6 +1,6 @@
 // Durable per-session read/unread state (TASK-10, design: session-read-state.md).
 //
-// One versioned JSON file under the vsagent home holds a store-level seed time
+// One versioned JSON file under the SessionPlane home holds a store-level seed time
 // and, per session, a read watermark plus an optional "marked unread" flag.
 // Whether a session is unread is derived from that record and the session's
 // current status and activity time; nothing derived is persisted.

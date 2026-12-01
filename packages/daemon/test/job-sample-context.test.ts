@@ -29,7 +29,7 @@ describe('job sample context', () => {
   ] as const)('includes actual %s outcome even with no unread output', async (state, exit) => {
     const f = fake([page(8, 8, '')], 8);
     const result = await f.builder.build({ job: { ...job, state, exit }, completion: true, instruction: 'Report outcome.', projection: projection(8, 8) });
-    expect(result.text).toContain('VSAgent job completion result');
+    expect(result.text).toContain('SessionPlane job completion result');
     expect(result.text).toContain(`state=${state}`);
     expect(result.text).toContain(`[no retained output in the requested range]`);
     if ('code' in exit) expect(result.text).toContain(`exitCode=${exit.code}`);

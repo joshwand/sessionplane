@@ -147,7 +147,7 @@ describe('publish paths agree with each other', () => {
     // The hand-built record said status 'idle' with no runner overlay; what
     // the client gets now is what the next sessions.list will also say.
     expect(session.liveness).toBe('attached');
-    expect(session.origin).toBe('vsagent');
+    expect(session.origin).toBe('sessionplane');
     expect(session.activity).toBeUndefined();
     client.close();
   });

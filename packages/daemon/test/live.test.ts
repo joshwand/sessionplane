@@ -23,7 +23,7 @@ const describeLive = LIVE ? describe : describe.skip;
 const daemonBundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
 
 let workDir: string;
-let vsagentHome: string;
+let sessionplaneHome: string;
 let sessionId: string;
 let daemon: ChildProcess | undefined;
 let port = 0;
@@ -34,7 +34,7 @@ describeLive('live SDK runner (production daemon)', () => {
     workDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-live-')));
     execFileSync('git', ['init', '-q'], { cwd: workDir });
     sessionId = randomUUID();
-    vsagentHome = mkdtempSync(join(tmpdir(), 'sessionplane-live-home-'));
+    sessionplaneHome = mkdtempSync(join(tmpdir(), 'sessionplane-live-home-'));
     // Seed a real one-turn session with the CLI so we exercise CLI->SDK resume.
     execFileSync(
       'claude',
@@ -42,14 +42,14 @@ describeLive('live SDK runner (production daemon)', () => {
       { cwd: workDir, timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     daemon = spawn(process.execPath, [daemonBundle], {
-      env: { ...process.env, SESSIONPLANE_HOME: vsagentHome },
+      env: { ...process.env, SESSIONPLANE_HOME: sessionplaneHome },
       stdio: ['ignore', 'inherit', 'inherit'],
     });
     const deadline = Date.now() + 10_000;
     let info: { port: number; token: string } | undefined;
     while (Date.now() < deadline && info === undefined) {
       try {
-        info = JSON.parse(readFileSync(join(vsagentHome, 'daemon.json'), 'utf8'));
+        info = JSON.parse(readFileSync(join(sessionplaneHome, 'daemon.json'), 'utf8'));
       } catch {
         await new Promise((r) => setTimeout(r, 200));
       }
@@ -63,7 +63,7 @@ describeLive('live SDK runner (production daemon)', () => {
     daemon?.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 500));
     rmSync(workDir, { recursive: true, force: true });
-    rmSync(vsagentHome, { recursive: true, force: true });
+    rmSync(sessionplaneHome, { recursive: true, force: true });
   });
 
   it(

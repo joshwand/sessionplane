@@ -341,7 +341,7 @@ const HISTORY_DEFAULT_LIMIT = 50;
  * How often a session that is sitting on a question gets re-published so its
  * "waiting 4m" clause advances. Nothing else changes about such a session, so
  * without this tick the elapsed figure freezes at whatever it read when the
- * session went quiet. It is also how a subagent that a session vsagent merely
+ * session went quiet. It is also how a subagent that a session SessionPlane merely
  * observes is seen to start and to stop, since a sidecar growing on disk
  * raises no event either. The tick only runs while a client is connected and
  * at least one session needs revisiting, both of which are in-memory checks.
@@ -998,7 +998,7 @@ export class DaemonServer {
    * moves with the clock rather than with an event.
    *
    * A blocked session's "waiting 4m" clause is one. The other two are the
-   * disk-derived task rows: a subagent of a session vsagent only observes
+   * disk-derived task rows: a subagent of a session SessionPlane only observes
    * starts and stops writing its sidecar with nothing to announce either, so
    * a session someone is watching is revisited in case one appeared, and a
    * session already showing one is revisited until it settles. Without the
@@ -1852,7 +1852,7 @@ export class DaemonServer {
         ...session,
         status: driverStatus,
         liveness: attached ? 'attached' : session.liveness,
-        origin: attached ? 'vsagent' : session.origin ?? 'external',
+        origin: attached ? 'sessionplane' : session.origin ?? 'external',
       };
     } else if (external !== undefined) {
       decorated = {
@@ -1953,7 +1953,7 @@ export class DaemonServer {
     // A runner's own list wins while it is attached: only it knows what is
     // running right now, and only its task ids can be stopped. With no runner
     // reporting, the rows come from the sidecars on disk, so a session that
-    // detached — or one vsagent merely observes — keeps rows a client can open
+    // detached — or one SessionPlane merely observes — keeps rows a client can open
     // read-only. Either branch replaces whatever the incoming record carried,
     // which is what keeps a dead runner's list from being broadcast back by
     // the waiting tick.
@@ -4230,7 +4230,7 @@ export class DaemonServer {
         title: 'New Codex session',
         status: 'idle',
         liveness: 'attached',
-        origin: 'vsagent',
+        origin: 'sessionplane',
         lastActivityAt: new Date().toISOString(),
         transcriptPath: `codex:${sessionId}`,
       };
@@ -4255,7 +4255,7 @@ export class DaemonServer {
       title: 'New session',
       status: 'idle',
       liveness: 'attached',
-      origin: 'vsagent',
+      origin: 'sessionplane',
       lastActivityAt: new Date().toISOString(),
       transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };

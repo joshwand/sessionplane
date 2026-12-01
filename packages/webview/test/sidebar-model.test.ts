@@ -1428,7 +1428,7 @@ describe('nested task rows', () => {
     });
   });
 
-  it('marks a row under a session vsagent only observes read-only too', () => {
+  it('marks a row under a session SessionPlane only observes read-only too', () => {
     const list = [
       session('a', {
         liveness: 'observed',
@@ -1591,7 +1591,7 @@ describe('nested task rows', () => {
 // sidebar groups on the repo, so the two land in one group instead of the
 // worktree standing up a project of its own beside the repo it came from.
 // Nothing in the worktree's path says what it belongs to, which is exactly the
-// case for a worktree made outside vsagent.
+// case for a worktree made outside SessionPlane.
 describe('a worktree session listed beside its repo', () => {
   it('sits in the repo’s group, under the repo’s name and path', () => {
     const rows = sidebarRows(

@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { SessionService } from '../src/sessions.js';
 import type { DaemonEnv } from '../src/env.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-session-service-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-session-service-'));
 const claudeDir = join(root, '.claude');
 const projectDir = join(claudeDir, 'projects', '-Users-test-beta');
 const PROJECT_CWD = '/Users/test/beta';

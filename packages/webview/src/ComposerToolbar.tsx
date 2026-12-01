@@ -68,8 +68,8 @@ const SPEND_FLOOR_SUFFIX = '+';
 
 /** Hover text for the spend readout, spelling out what the number is not. */
 export const SPEND_TITLE =
-  'At least this much — spend vsagent watched since it attached to this session. ' +
-  'Transcripts carry no cost, so turns run from a terminal, or before vsagent ' +
+  'At least this much — spend SessionPlane watched since it attached to this session. ' +
+  'Transcripts carry no cost, so turns run from a terminal, or before SessionPlane ' +
   'attached, are not counted. Not the session total.';
 
 /**
@@ -226,7 +226,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
   // and 'error' all have no live turn to interrupt — 'error' in particular is
   // a main reason to switch, since it can mean an auth or quota failure on
   // the current profile. 'unknown' stays disabled too: it can mean an
-  // external CLI, not vsagent, owns the session (see TASK-96.6), so we do not
+  // external CLI, not SessionPlane, owns the session (see TASK-96.6), so we do not
   // know it is safe to stop and reattach the runner.
   const sessionStatus = props.session?.status;
   const turnInFlight = sessionStatus === 'running' || sessionStatus === 'needs-input';

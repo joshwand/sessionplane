@@ -84,7 +84,7 @@ beforeAll(async () => {
   writeFileSync(join(REPO, 'file.txt'), 'x\n');
   git(REPO, ['add', '.']);
   git(REPO, ['commit', '-q', '-m', 'init']);
-  // The thing vsagent did not make and cannot recognise by path.
+  // The thing SessionPlane did not make and cannot recognise by path.
   git(REPO, ['worktree', 'add', '-q', EXTERNAL_WORKTREE, '-b', WORKTREE_BRANCH]);
   clearWorktreeCache();
 
@@ -143,7 +143,7 @@ async function call<T>(method: string, params: unknown = {}): Promise<T> {
   }
 }
 
-describe('a session living in a worktree vsagent did not create', () => {
+describe('a session living in a worktree SessionPlane did not create', () => {
   it('is reported against the repo the worktree belongs to', async () => {
     const sessions = await call<Session[]>('sessions.list');
     const session = sessions.find((s) => s.sessionId === COLD_SESSION);

@@ -108,7 +108,7 @@ describe('CodexAppServerTransport', () => {
 
     await transport.connect();
     expect(child.messages.slice(0, 2)).toMatchObject([
-      { id: 1, method: 'initialize', params: { clientInfo: { name: 'vsagent' } } },
+      { id: 1, method: 'initialize', params: { clientInfo: { name: 'sessionplane' } } },
       { method: 'initialized' },
     ]);
     child.stdout.write('{"method":"turn/sta');
