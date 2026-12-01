@@ -145,7 +145,9 @@ notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
 and `ComposerWorkSummary`; reconnect/sequence gaps fence controls and retain stale
 facts until refresh. The dock shows jobs and running explicitly-background tasks; the
 composer combines blocking, delegated and detached summaries without making jobs
-block Send. When task-tree inspection is unavailable, the composer uses current
+block Send. Claude discovery classifies a subagent as background from the spawn's
+`run_in_background` input or a structured async-launch tool result, and leaves it
+unknown when neither is in the transcript window it reads. When task-tree inspection is unavailable, the composer uses current
 `Session.tasks` for a scoped agent count and expandable agent details. Inspection
 opens Codex child conversations or the Claude sidecar reader through existing
 provider routes; this fallback does not infer lifetime or execution controls.
