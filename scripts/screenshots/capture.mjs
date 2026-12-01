@@ -14,7 +14,8 @@ import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
 import {
   CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
   LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
-  captureLayout, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
+  SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS,
+  captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -25,6 +26,7 @@ const CLOSE_TIMEOUT_MS = 15_000;
 const DAEMON_EXIT_WAIT_MS = 5_000;
 const WORKSPACE_PROJECT = PROJECTS[0].name;
 
+const args = parseCaptureArgs(process.argv.slice(2));
 const layout = captureLayout(process.env.SESSIONPLANE_SHOTS_ROOT || SCRATCH_ROOT);
 const realDaemonFile = path.join(os.homedir(), DAEMON_STATE_DIR, DAEMON_FILE);
 
@@ -50,10 +52,15 @@ function ensureSessions() {
 }
 
 function buildAndInstall() {
-  console.log('Building and packaging the extension...');
-  sh('pnpm', ['-r', 'build'], { cwd: REPO_ROOT });
-  for (const f of fs.readdirSync(EXTENSION_DIR)) if (f.endsWith('.vsix')) fs.rmSync(path.join(EXTENSION_DIR, f));
-  sh('pnpm', ['--filter', 'sessionplane', 'package'], { cwd: REPO_ROOT });
+  const havePackage = fs.readdirSync(EXTENSION_DIR).some((f) => f.endsWith('.vsix'));
+  if (args.skipBuild && havePackage) {
+    console.log('Reusing the existing .vsix (--skip-build)');
+  } else {
+    console.log('Building and packaging the extension...');
+    sh('pnpm', ['-r', 'build'], { cwd: REPO_ROOT });
+    for (const f of fs.readdirSync(EXTENSION_DIR)) if (f.endsWith('.vsix')) fs.rmSync(path.join(EXTENSION_DIR, f));
+    sh('pnpm', ['--filter', 'sessionplane', 'package'], { cwd: REPO_ROOT });
+  }
   const vsix = fs.readdirSync(EXTENSION_DIR).find((f) => f.endsWith('.vsix'));
   if (!vsix) throw new Error('No .vsix produced');
   fs.mkdirSync(layout.extensionsDir, { recursive: true });
@@ -113,6 +120,38 @@ async function closeApp(app, pid) {
   process.kill(pid, 'SIGTERM');
 }
 
+async function widenSidebar(page) {
+  const box = await page.locator(SIDEBAR_SELECTOR).boundingBox();
+  const sashes = await page.locator(SASH_SELECTOR).all();
+  let best;
+  for (const candidate of sashes) {
+    const b = await candidate.boundingBox();
+    if (b && Math.abs(b.x + b.width / 2 - (box.x + box.width)) < 6) { best = b; break; }
+  }
+  if (!best) throw new Error('Sidebar sash not found');
+  const from = { x: best.x + best.width / 2, y: box.y + box.height / 2 };
+  const to = sashDragTarget(from.x, from.y, box.width, SIDEBAR_WIDTH);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.mouse.up();
+  await sleep(SETTLE_MS);
+  console.log(`Sidebar width ${Math.round(box.width)} -> ${Math.round((await page.locator(SIDEBAR_SELECTOR).boundingBox()).width)}`);
+}
+
+// Each step takes ctx = {page, layout, sidebarFrame} and writes its own shot named after the step.
+const STEPS = [
+  {
+    name: 'sidebar',
+    async run({ page, layout, sidebarFrame }) {
+      await widenSidebar(page);
+      await sleep(SETTLE_MS);
+      await page.locator(SIDEBAR_SELECTOR).screenshot({ path: shotPath(layout, 'sidebar') });
+      console.log(`Sidebar frame text:\n${(await sidebarFrame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
+    },
+  },
+];
+
 async function main() {
   removeProfileDirs();
   ensureSessions();
@@ -139,14 +178,21 @@ async function main() {
     const selected = await tab.evaluate((el) => el.closest('.action-item')?.classList.contains('checked'));
     if (!selected || !(await page.locator(SIDEBAR_SELECTOR).isVisible())) await tab.click();
     await page.locator(SIDEBAR_SELECTOR).waitFor({ state: 'visible', timeout: LAUNCH_TIMEOUT_MS });
-    const frame = await findSidebarFrame(page).catch(async (err) => {
-      await page.screenshot({ path: path.join(layout.outDir, 'debug.png') });
+    const ctx = { page, layout };
+    ctx.sidebarFrame = await findSidebarFrame(page).catch(async (err) => {
+      await page.screenshot({ path: shotPath(layout, 'debug') });
       throw err;
     });
-    await sleep(SETTLE_MS);
-    await page.locator(SIDEBAR_SELECTOR).screenshot({ path: layout.sidebarShot });
-    console.log(`Saved ${layout.sidebarShot}`);
-    console.log(`Sidebar frame text:\n${(await frame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
+    for (const step of selectSteps(STEPS, args.only)) {
+      console.log(`Step ${step.name}...`);
+      try {
+        await step.run(ctx);
+      } catch (err) {
+        await page.screenshot({ path: shotPath(layout, `debug-${step.name}`) }).catch(() => {});
+        throw err;
+      }
+      console.log(`Saved ${shotPath(layout, step.name)}`);
+    }
 
     scratchPid = readPid(layout.daemonFile);
     if (scratchPid === undefined) throw new Error(`No scratch daemon record at ${layout.daemonFile}`);

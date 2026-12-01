@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  captureLayout, installArgs, isDaemonCommand, launchArgs, launchEnv, parseDaemonRecord, showsAllProjects,
+  captureLayout, installArgs, isDaemonCommand, launchArgs, launchEnv, parseCaptureArgs, parseDaemonRecord, sashDragTarget, selectSteps, shotPath, showsAllProjects,
 } from './capture-lib.mjs';
 
 const layout = captureLayout('/tmp/x');
@@ -41,5 +41,28 @@ describe('capture-lib', () => {
   it('checks that all project names are visible', () => {
     expect(showsAllProjects('a todo-cli b word-stats', ['todo-cli', 'word-stats'])).toBe(true);
     expect(showsAllProjects('todo-cli', ['todo-cli', 'bakery-site'])).toBe(false);
+  });
+
+  it('builds shot paths from the layout', () => {
+    expect(shotPath(layout, 'chat')).toBe('/tmp/x/out/chat.png');
+  });
+
+  it('selects steps by name and rejects unknown names', () => {
+    const steps = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
+    expect(selectSteps(steps, []).map((s) => s.name)).toEqual(['a', 'b', 'c']);
+    expect(selectSteps(steps, ['c', 'a']).map((s) => s.name)).toEqual(['a', 'c']);
+    expect(() => selectSteps(steps, ['z'])).toThrow(/Unknown shot/);
+  });
+
+  it('parses capture arguments', () => {
+    expect(parseCaptureArgs([])).toEqual({ only: [], skipBuild: false });
+    expect(parseCaptureArgs(['--skip-build', '--only', 'chat,settings'])).toEqual({ only: ['chat', 'settings'], skipBuild: true });
+    expect(parseCaptureArgs(['--only=chat']).only).toEqual(['chat']);
+    expect(() => parseCaptureArgs(['--bogus'])).toThrow();
+  });
+
+  it('computes the sash drag target', () => {
+    expect(sashDragTarget(300, 400, 300, 520)).toEqual({ x: 520, y: 400 });
+    expect(sashDragTarget(600, 400, 600, 520)).toEqual({ x: 600, y: 400 });
   });
 });
