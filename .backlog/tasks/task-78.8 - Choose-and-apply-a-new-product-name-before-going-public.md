@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T19:39:56Z'
+updated_date: '2026-12-01T06:33:42Z'
 labels: []
 dependencies: []
 references:
@@ -91,6 +91,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-3b agent] Legacy settings import: packages/extension/src/legacy-settings.ts (+ legacy-settings-host.ts, called early in activate). inspect() returns globalValue/workspaceValue/workspaceFolderValue for undeclared vsagent.* keys, proven in a real Extension Host (node packages/extension/runLegacySettingsTest.mjs). Flags: globalState sessionplane.legacySettingsImported.user; workspaceState ...workspace and ...folders (URI list, multi-root only). Finding: machine/window-scoped new keys (remoteImageHosts, providerProfiles, etc.) reject folder-level writes; failure is logged and the pass continues. Tests: extension 767 (757+10), others at baseline.
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-3b agent] Review fixes: scope table (machine/window/resource) skips incompatible writes; pass flag not recorded after a real failure; Extension Host runner uses temp HOME plus --use-mock-keychain and tightened kill check. DaemonClient config is read per request, no import-before-connect needed.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 3b merged to main (worktree-agent-a38a2a46e0fe0f497 at 5b2d8c8). Review blocker fixed before merge: the Extension Host runner used the real home because DaemonClient ignores SESSIONPLANE_HOME (TASK-152); it now runs VS Code with a temp HOME plus --use-mock-keychain. The first temp-HOME runs (without the flag) raised a macOS 'Keychain Not Found' dialog, which the user cancelled; an orchestrator run with the flag, watched by the user, showed no keychain dialog. ~/.sessionplane confirmed absent after all runs. Orchestrator full suite on the branch: 85/75/259/1195/1349 (+5 skipped)/770, no failures; Extension Host test exit 0. Agent saw one unexplained 'did not record all three scopes' failure that then passed three times; the assertion now prints the flags. Memory: systemArchitecture.md gains a Legacy settings import paragraph. Next: step 5 (user-facing text and docs, plus SessionOrigin 'vsagent' to 'sessionplane').
 <!-- SECTION:NOTES:END -->
 
 ## Comments
