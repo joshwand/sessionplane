@@ -180,3 +180,20 @@ export function newPaths(before, after) {
   const known = new Set(before);
   return after.filter((p) => !known.has(p));
 }
+
+export const WORKBENCH_SELECTOR = '.monaco-workbench';
+
+/** The patterns the rendered page text must never contain, labelled so a hit can be reported without echoing a key. */
+export function pageTextPatterns(homeDir, username, keyPrefix) {
+  return [
+    { label: 'home path', needle: homeDir },
+    { label: 'username', needle: username },
+    { label: 'API key prefix', needle: keyPrefix },
+  ].filter((p) => p.needle);
+}
+
+/** Labels of the patterns found in any of the texts (workbench and webview frames). */
+export function findPageTextHits(texts, patterns) {
+  const joined = texts.join('\n');
+  return patterns.filter((p) => joined.includes(p.needle)).map((p) => p.label);
+}

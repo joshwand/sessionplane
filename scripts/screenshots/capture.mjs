@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
 import { scanTree } from './demo-sessions-lib.mjs';
+import { optimizePng, describeSizes } from './optimize.mjs';
 import {
   CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
   LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
@@ -19,7 +20,7 @@ import {
   SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
   API_KEY_ENV, NEW_SESSION_COMMAND_TITLE, PERMISSION_MODE_ASKING, LIVE_STEP_TIMEOUT_MS, COMPOSER_SELECTOR, BLOCKING_BAR_SELECTOR,
   PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
-  liveSettings, newPaths, planSteps,
+  liveSettings, newPaths, planSteps, WORKBENCH_SELECTOR, pageTextPatterns, findPageTextHits,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
 
@@ -30,6 +31,7 @@ const SNIPPET_CHARS = 60;
 const POLL_MS = 500;
 const CLOSE_TIMEOUT_MS = 15_000;
 const DAEMON_EXIT_WAIT_MS = 5_000;
+const DOCS_IMAGES_DIR = path.join(REPO_ROOT, 'docs', 'images');
 const WORKSPACE_PROJECT = PROJECTS[0].name;
 
 const args = parseCaptureArgs(process.argv.slice(2));
@@ -171,13 +173,29 @@ async function waitForFrame(page, probe, timeoutMs) {
   throw new Error('No frame matched before the timeout');
 }
 
+// Visible text of the workbench and every webview frame, scanned before a shot is written.
+async function assertPageTextClean(page, stepName) {
+  const texts = [await page.locator(WORKBENCH_SELECTOR).first().innerText()];
+  for (const frame of page.frames()) {
+    try { texts.push(await frame.evaluate(() => document.body?.innerText ?? '')); } catch { /* detached frame */ }
+  }
+  const patterns = pageTextPatterns(os.homedir(), os.userInfo().username, API_KEY_PREFIX);
+  const hits = findPageTextHits(texts, patterns);
+  if (hits.length) throw new Error(`Page text privacy check failed in step ${stepName}: found ${hits.join(', ')}; shot not written`);
+}
+
+async function saveShot(page, locator, step, file) {
+  await assertPageTextClean(page, step);
+  await locator.screenshot({ path: file });
+}
+
 // Each step takes ctx = {page, layout, sidebarFrame} and writes its own shot named after the step.
 const STEPS = [
   {
     name: 'sidebar',
     async run({ page, layout, sidebarFrame }) {
       await sleep(SETTLE_MS);
-      await page.locator(SIDEBAR_SELECTOR).screenshot({ path: shotPath(layout, 'sidebar') });
+      await saveShot(page, page.locator(SIDEBAR_SELECTOR), 'sidebar', shotPath(layout, 'sidebar'));
       console.log(`Sidebar frame text:\n${(await sidebarFrame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
     },
   },
@@ -193,7 +211,7 @@ const STEPS = [
       });
       await clearNotifications(page);
       await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'chat') });
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'chat', shotPath(layout, 'chat'));
     },
   },
   {
@@ -203,7 +221,7 @@ const STEPS = [
       await waitForFrame(page, (f) => f.getByText(SETTINGS_MARKER_TEXT).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
       await clearNotifications(page);
       await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'settings') });
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'settings', shotPath(layout, 'settings'));
     },
   },
   {
@@ -214,7 +232,7 @@ const STEPS = [
       await waitForVisible(frame, BLOCKING_BAR_SELECTOR);
       await clearNotifications(page);
       await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: stepShotPath(this) });
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'permission', stepShotPath(this));
       await frame.locator(PERMISSION_DENY_SELECTOR).first().click();
       await frame.locator(BLOCKING_BAR_SELECTOR).first().waitFor({ state: 'detached', timeout: STEP_TIMEOUT_MS });
       await sleep(SETTLE_MS * 3);
@@ -290,6 +308,17 @@ function finishLive(before, ranSteps) {
   fs.rmSync(layout.pendingDir, { recursive: true, force: true });
 }
 
+// Writes an optimized copy of every step's shot (including live steps skipped this run) to docs/images.
+async function publishShots() {
+  console.log(`Publishing optimized shots to ${DOCS_IMAGES_DIR}`);
+  for (const step of STEPS) {
+    const src = shotPath(layout, step.name);
+    if (!fs.existsSync(src)) { console.log(`No ${step.name} shot to publish (run it with --live)`); continue; }
+    const { before, after } = await optimizePng(src, path.join(DOCS_IMAGES_DIR, `${step.name}.png`));
+    console.log(describeSizes(step.name, before, after));
+  }
+}
+
 async function main() {
   removeProfileDirs();
   ensureSessions();
@@ -358,6 +387,8 @@ async function main() {
       try { finishLive(liveBefore, plan?.run.filter((s) => s.live) ?? []); } catch (err) { console.error(err.message); process.exitCode = 1; }
     }
   }
+  if (process.exitCode) throw new Error('Not publishing: the live privacy check failed');
+  await publishShots();
   const realPidAfter = readPid(realDaemonFile);
   console.log(`Real daemon pid before/after: ${realPidBefore} / ${realPidAfter} (${realPidBefore === realPidAfter ? 'untouched' : 'CHANGED'})`);
 }
