@@ -11,6 +11,7 @@ import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@sessionplane/s
 import { pickAgentAndProfile, resolvePickedProfile, resolveConfiguredSessionPick } from './agent-profile-picker.js';
 import { ChatPanels, type SetProfileResolution } from './chat-panel.js';
 import { buildComposerProfileOptions } from './composer-profiles.js';
+import { importLegacySettingsInHost } from './legacy-settings-host.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import {
   clearEnvironmentSecret,
@@ -443,6 +444,8 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 // real extension-host SecretStorage; the host ignores the return value.
 export function activate(context: vscode.ExtensionContext): vscode.ExtensionContext {
   const output = vscode.window.createOutputChannel('SessionPlane');
+  // Copies settings saved under the former `vsagent.*` names; never blocks or fails activation.
+  void importLegacySettingsInHost(context, (line) => output.appendLine(line));
   const settingsPanel = new SettingsPanel(context, new SettingsService(new VsCodeSettingsStorage(), context.secrets, process.env, { request: (method, params) => { if (!client) return Promise.reject(new Error('Daemon unavailable')); return client.call(method, params); } }));
   const sessionProfiles = new SessionProfiles(context.globalState);
   // Declared before the view so its handlers can call it; the view only calls
