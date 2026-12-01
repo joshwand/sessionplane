@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in vsagent is not working
+about: Something in SessionPlane is not working
 labels: bug
 ---
 
@@ -12,7 +12,7 @@ labels: bug
 
 **Environment**
 
-- vsagent version:
+- SessionPlane version:
 - VS Code version:
 - OS:
 - Provider (Claude / Codex):

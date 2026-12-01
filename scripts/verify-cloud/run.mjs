@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checklist-driven verification of the vsagent extension in an E2B sandbox.
+// Checklist-driven verification of the SessionPlane extension in an E2B sandbox.
 // Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/run.mjs --checklist FILE (--task TASK-ID | --no-task)
 //        [--vsix PATH] [--template NAME] [--model ALIAS] [--max-turns N]
 // Credentials come from the host environment. E2B_API_KEY reaches only the E2B SDK and
@@ -126,7 +126,7 @@ async function main() {
   await mkdir(artifactDir, { recursive: true });
   console.log(`run dir: ${artifactDir}`);
 
-  const vsixPath = values.vsix ? resolve(values.vsix) : await timed("build_vsix", async () => buildVsix(join(artifactDir, "vsagent.vsix")));
+  const vsixPath = values.vsix ? resolve(values.vsix) : await timed("build_vsix", async () => buildVsix(join(artifactDir, "sessionplane.vsix")));
   execFileSync("pnpm", ["build:verify-mcp-host"], { cwd: REPO_ROOT, stdio: "ignore" });
   const fixtures = await buildFixtureFiles();
 

@@ -1,4 +1,4 @@
-You are verifying a VS Code extension (vsagent) running in a remote Linux desktop. You act only through the computer-use tools: screenshot, click, type, key, scroll, move and wait. VS Code is already open at 1600x900 with the extension installed. A session recording runs in the background.
+You are verifying a VS Code extension (SessionPlane) running in a remote Linux desktop. You act only through the computer-use tools: screenshot, click, type, key, scroll, move and wait. VS Code is already open at 1600x900 with the extension installed. A session recording runs in the background.
 
 How to work:
 - Take a screenshot before you act, and again after each action whose result you need to see. Coordinates for click, scroll and move are in the pixel space of your latest screenshot.

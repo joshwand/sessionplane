@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Spike: boot Electron VS Code with the vsagent VSIX inside an E2B Desktop
+// Spike: boot Electron VS Code with the SessionPlane VSIX inside an E2B Desktop
 // sandbox, record the display with ffmpeg, and pull a screenshot and MP4 back.
-// Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/spike.mjs [path/to/vsagent.vsix]
+// Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/spike.mjs [path/to/sessionplane.vsix]
 //        [--template NAME|stock] [--drop-flag FLAG]... [--quick]
 // --template defaults to the custom template; "stock" uses the E2B desktop
 // template and downloads VS Code per run. --drop-flag removes one Electron flag.
@@ -67,7 +67,7 @@ async function main() {
     mark("time_to_vscode_window", tWindow);
     await revealAgentView(sbx);
 
-    await writeFile(join(runDir, "vsagent-sidebar.png"), await sbx.screenshot());
+    await writeFile(join(runDir, "sessionplane-sidebar.png"), await sbx.screenshot());
     console.log("screenshot saved");
 
     if (!ARGS.quick) await sleep(RECORD_MS);

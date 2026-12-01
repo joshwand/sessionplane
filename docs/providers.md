@@ -14,7 +14,7 @@ The `anthropic` profile serves the Claude harness only, since Anthropic speaks t
 
 ## Setting one up
 
-1. Store the API key: run `SessionPlane: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, vsagent uses that and you can skip this step; `SessionPlane: Show Provider Credential Source...` reports which one is in play, and `SessionPlane: Clear Provider API Key...` removes a stored key.
+1. Store the API key: run `SessionPlane: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, SessionPlane uses that and you can skip this step; `SessionPlane: Show Provider Credential Source...` reports which one is in play, and `SessionPlane: Clear Provider API Key...` removes a stored key.
 
 2. Select the profile for new sessions:
 
@@ -62,7 +62,7 @@ Profiles can add their own plain variables and secret references in the same way
 }
 ```
 
-The runner sees values in this order: its ambient environment, cwd-scoped `sessionplane.env`/`envSecrets`, profile `env`/`envSecrets`, then variables vsagent derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; vsagent does not read settings from an arbitrary cloned directory.
+The runner sees values in this order: its ambient environment, cwd-scoped `sessionplane.env`/`envSecrets`, profile `env`/`envSecrets`, then variables SessionPlane derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; SessionPlane does not read settings from an arbitrary cloned directory.
 
 ## Fallback behaviour
 

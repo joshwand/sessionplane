@@ -1,14 +1,14 @@
-# vsagent
+# SessionPlane
 
 A command center for your coding-agent harnesses, such as Claude Code and Codex. Each session gets a full chat interface inside your IDE, where you start, resume and steer agents, approve their requests, and review their edits. Every session on your machine is in one place, including the ones you started in a terminal, so you can pick any of them up and keep going.
 
-vsagent works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
+SessionPlane works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
 
-Today vsagent runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
+Today SessionPlane runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
 
-## When to use vsagent
+## When to use SessionPlane
 
-vsagent fits if you:
+SessionPlane fits if you:
 
 - want to run and talk to your agents in a full chat interface inside your editor;
 - run one or more supported harnesses, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
@@ -53,7 +53,7 @@ Model switching, provider profiles and worktrees work for both implemented harne
 
 ## Status and requirements
 
-vsagent is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
+SessionPlane is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
 
 ## Install
 
@@ -72,7 +72,7 @@ To update, install the newer VSIX the same way.
 
 ## Privacy
 
-Everything runs on your machine. vsagent has no service of its own and sends no telemetry or update checks. It reads each harness's session data; any changes to that data are made by the harness itself. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
+Everything runs on your machine. SessionPlane has no service of its own and sends no telemetry or update checks. It reads each harness's session data; any changes to that data are made by the harness itself. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
 
 ## Where this is going
 

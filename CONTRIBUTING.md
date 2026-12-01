@@ -1,6 +1,6 @@
-# Contributing to vsagent
+# Contributing to SessionPlane
 
-vsagent is a pnpm monorepo containing a VS Code extension, a local daemon, and a webview UI.
+SessionPlane is a pnpm monorepo containing a VS Code extension, a local daemon, and a webview UI.
 
 ## Prerequisites
 
@@ -87,7 +87,7 @@ See [_memory/basicTruths/repoStructure.md](_memory/basicTruths/repoStructure.md)
 
 ## Troubleshooting
 
-vsagent launches the agent CLIs already installed on your machine.
+SessionPlane launches the agent CLIs already installed on your machine.
 
 - Claude Code: the daemon runs `/bin/sh -lc 'command -v claude'`, so `claude` must be on the `PATH` of your login shell. Set `SESSIONPLANE_CLAUDE_EXECUTABLE` to the full path of a binary to override the lookup.
 - Codex: the daemon finds `codex` on `PATH`. Set `SESSIONPLANE_CODEX_EXECUTABLE` to the full path of a binary to override it. Without Codex, only Claude sessions are available.
