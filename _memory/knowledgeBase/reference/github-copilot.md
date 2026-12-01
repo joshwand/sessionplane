@@ -60,9 +60,11 @@ both token sources:
   Opus and Fable models were disabled (cause unconfirmed: per-model policy or plan).
 - Not yet tested through CAPI: streaming, tool use, thinking, prompt caching,
   dashed model IDs, unfiltered beta headers.
-- Pricing units are unresolved. `copilot_usage` priced haiku-4.5 input at 1e11
-  nano-AIU per million tokens; `vscode.lm` reports haiku-5.5 at "10 AICs/1M".
-  Do not quote dollar figures until the units are confirmed.
+- Pricing: `copilot_usage` priced haiku-4.5 input at 1e11 nano-AIU per million
+  tokens (100 units), and the Copilot SDK's `listModels()` gives the same model
+  input 100, output 500, cache write 125, cache read 10 per million, in the unit
+  `vscode.lm` labels AICs (it lists haiku-5.5 at 10 input, 50 output). The dollar
+  value of an AIC is not yet confirmed from a primary source.
 
 ## Terms status
 
@@ -88,13 +90,24 @@ Probe in VS Code 1.148.0 via an extension calling
 
 ## Copilot agent harness
 
-- Copilot SDK (`github/copilot-sdk`, MIT, described as GA; npm name moving from
-  `@github/copilot-sdk` to `@microsoft/copilot-sdk`). JSON-RPC to the Copilot CLI
-  runtime, in-process, stdio child, or TCP server. Typed events (`assistant.*`,
-  `tool.*`, `session.*`, `subagent.*`), `permission.requested` with a request ID,
-  `resumeSession(id)`, `listSessions()`, idle cleanup after 30 minutes. Auth via
-  CLI login, GitHub tokens (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) or
-  BYOK. Docs: https://docs.github.com/en/copilot/how-tos/copilot-sdk
+- Copilot SDK (`github/copilot-sdk`, MIT, described as GA). Verified by the
+  TASK-160.1 spike (`spikes/copilot-sdk/FINDINGS.md`, on its branch until merged):
+  - npm `@github/copilot-sdk` 1.0.34; `@microsoft/copilot-sdk` does not resolve yet.
+    The native runtime is bundled in a per-platform optional package (184 MB), so
+    no Copilot CLI install is needed.
+  - JSON-RPC to the runtime as a stdio child, a TCP child, an external runtime by
+    URI, or experimental in-process FFI. A second client can attach to a live
+    session over TCP.
+  - The permission handler is a holdable async callback (35 s verified);
+    `permission.requested` carries the `requestId`, the handler does not.
+    `abort()` cancels pending permissions.
+  - Caller-chosen session IDs; sessions persist in
+    `<baseDirectory>/session-state/<id>/events.jsonl`. After `resumeSession`,
+    `getEvents()` returns messages, tool and permission events, not deltas.
+    `sessionIdleTimeoutSeconds` is opt-in, disabled by default.
+  - Default auth used the `gh` CLI login; `gitHubToken` per client, env tokens and
+    BYOK are documented. `listModels()` includes Claude models with token prices.
+  - Docs: https://docs.github.com/en/copilot/how-tos/copilot-sdk
 - Copilot CLI over ACP (`copilot --acp --stdio`), public preview since
   2026-01-28; no documented resume method; a 2025 issue (github/copilot-cli#845)
   reported unprompted writes and shell commands.

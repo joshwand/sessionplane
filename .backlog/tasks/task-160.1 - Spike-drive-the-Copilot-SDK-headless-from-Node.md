@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:50Z'
-updated_date: '2026-12-01T21:08:21Z'
+updated_date: '2026-12-01T21:15:57Z'
 labels:
   - copilot
   - spike
@@ -36,6 +36,12 @@ The Copilot SDK docs leave gaps that decide the runner and feed design: how hist
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[321db12a-5262-4555-9b1f-dfcc05a218e5] Spike run by a delegated Sonnet agent on branch worktree-agent-a9602e7179fcb80eb (scripts c088cdf; branch was based on 785aaba, before this task existed, so the agent could not log here). The subagent Write tool refused FINDINGS.md, so the orchestrator wrote spikes/copilot-sdk/FINDINGS.md from its report (2f31602). Orchestrator reran the deny (35 s hold) and abort scenarios and saw the reported event sequences. All criteria answered except criterion 5 (ACP), which is from docs only because no Copilot CLI is installed. Reference doc updated on main. Branch not yet merged; awaiting user approval.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
