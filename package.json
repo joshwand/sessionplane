@@ -18,6 +18,7 @@
     "release:major": "node scripts/release.mjs major",
     "screenshots:sessions": "node --env-file=$HOME/.apikeys scripts/screenshots/demo-sessions.mjs",
     "screenshots:capture": "node scripts/screenshots/capture.mjs",
+    "screenshots:capture:live": "node --env-file=$HOME/.apikeys scripts/screenshots/capture.mjs --live",
     "test:screenshots": "vitest run scripts/screenshots",
     "verify-cloud": "node --env-file=$HOME/.apikeys scripts/verify-cloud/run.mjs",
     "test:verify-run": "vitest run --config scripts/verify-cloud/vitest.config.ts",
