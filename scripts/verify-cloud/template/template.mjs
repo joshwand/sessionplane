@@ -3,7 +3,7 @@
 // VSIX or MCP server are baked in; the run script uploads those per run.
 import { Template } from "e2b";
 
-export const TEMPLATE_NAME = "vsagent-verify";
+export const TEMPLATE_NAME = "sessionplane-verify";
 export const BASE_TEMPLATE = "desktop";
 export const CPU_COUNT = 4;
 export const MEMORY_MB = 8192;

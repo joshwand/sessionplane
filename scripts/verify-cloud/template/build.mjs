@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build the vsagent-verify E2B template.
+// Build the sessionplane-verify E2B template.
 // Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/template/build.mjs
 import { Template, defaultBuildLogger } from "e2b";
 import { template, TEMPLATE_NAME, CPU_COUNT, MEMORY_MB } from "./template.mjs";
