@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:33:40Z'
-updated_date: '2026-12-01T21:46:06Z'
+updated_date: '2026-12-01T22:06:04Z'
 labels:
   - m3
   - detached
@@ -45,6 +45,8 @@ The fix: treat the spawn's tool result as evidence too. An async launch result (
 <!-- SECTION:NOTES:BEGIN -->
 [a853beb6-c3a6-4c68-8504-8c67dc913cb5 / worktree agent aae6fd88] 3ef5c67 on worktree-agent-aae6fd88c9f299273: observationFor treats structured toolUseResult isAsync/async_launched (matched by tool_use_id and owner) as background/non-blocking; 6 new tests.
 [a853beb6-c3a6-4c68-8504-8c67dc913cb5] Orchestrator verification: pnpm -r build ok; pnpm -r test passes (protocol 85, session-view 75, transcript 259, webview 1195, daemon 1354 + 5 skipped, extension 770). Ran the fixed discovery against real transcripts 321db12a and a853beb6 cut just after each async launch: all 8 launches classify background/non-blocking (before the fix, all unknown). A re-scan of the full transcripts still returns unknown for every agent, including flagged ones, because discovery reads only 32KB head + 32KB tail; the registry keeps a lifetime learned earlier (task-service.ts), so live classification works, but an agent first seen after its spawn has scrolled out of the tail window stays unknown. Awaiting user approval to merge.
+
+[a853beb6-c3a6-4c68-8504-8c67dc913cb5] Merged as dd7e605 (user approved merge; task stays open until the dock is confirmed in a reinstalled extension). Docs on main in e4ffefa: m3-detached-work.md Background subagent row and systemArchitecture.md dock paragraph now name the run_in_background input and async-launch result as evidence. Read-window limitation split out to a follow-up task.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
