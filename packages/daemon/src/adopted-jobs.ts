@@ -116,7 +116,7 @@ export class AdoptedJobs {
   list() { return this.registry.list(); }
   async stop(jobId: string): Promise<never> {
     const job = this.registry.get(jobId);
-    if (job?.ownership === 'observed') throw new AdoptedJobError('Observed processes cannot be stopped by vsagent.', 'NotControllable');
+    if (job?.ownership === 'observed') throw new AdoptedJobError('Observed processes cannot be stopped by SessionPlane.', 'NotControllable');
     throw new AdoptedJobError('Detached job is unavailable.', 'Unavailable');
   }
   async poll(): Promise<void> {

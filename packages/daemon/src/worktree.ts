@@ -202,10 +202,10 @@ function repoRootOfLinkedCheckout(path: string): string | undefined {
 /**
  * The worktree a session's cwd is in, or undefined when it is not in one.
  *
- * Two kinds of worktree answer here. One vsagent made itself lives at
+ * Two kinds of worktree answer here. One SessionPlane made itself lives at
  * `<repo>/.claude/worktrees/<name>`, and that is settled by the path alone —
  * no filesystem call, and the answer survives the directory being removed
- * afterwards. One made outside vsagent — `git worktree add` in a terminal, a
+ * afterwards. One made outside SessionPlane — `git worktree add` in a terminal, a
  * sibling directory with no naming convention to it — has nothing in its path
  * to recognise, so it is settled by reading the `.git` its checkout root
  * carries. Without the second kind such a session registers under its own cwd

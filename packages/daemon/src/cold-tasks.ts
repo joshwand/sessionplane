@@ -1,6 +1,6 @@
 // Task rows for sessions no runner is reporting on. A subagent sidecar on
 // disk is the durable record of delegated work, so a session that detached —
-// or one vsagent only observes — still has rows to show; they name the same
+// or one SessionPlane only observes — still has rows to show; they name the same
 // agentId a live row would, which is what keeps them openable through
 // sessions.subagentTranscript.
 

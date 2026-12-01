@@ -1409,7 +1409,7 @@ const READER_LOADING = 'Loading subagent transcript…';
  * The task row for the subagent the reader is showing, under either
  * identifier it was opened with. A row derived from a sidecar names the same
  * agentId a runner's row would, so this finds the run whether the session is
- * one vsagent drives or one it only watches.
+ * one SessionPlane drives or one it only watches.
  */
 export function readerTask(
   tasks: TaskSummary[] | undefined,
@@ -1439,7 +1439,7 @@ function readTranscript(
 /**
  * A subagent read on its own, without the Agent call that spawned it. A task
  * row for a run that is over has no item in this transcript to expand — the
- * run may predate the session's loaded window, or belong to a session vsagent
+ * run may predate the session's loaded window, or belong to a session SessionPlane
  * only observes — so the sidecar is shown here instead.
  *
  * Nothing here drives anything: there is no live handle behind a sidecar, so

@@ -41,7 +41,7 @@ function isSame(identity: ProcessIdentity): boolean {
 export interface SweepResult { killed: number[]; removed: string[] }
 
 /**
- * Kills app-servers that a vsagent daemon launched and then abandoned (the daemon
+ * Kills app-servers that a SessionPlane daemon launched and then abandoned (the daemon
  * was killed without running cleanup) and removes their socket directories. A
  * directory is only touched when its owning daemon is gone and, before any signal,
  * the recorded server pid still has the recorded start time and a command line

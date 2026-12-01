@@ -102,7 +102,7 @@ export class JobSampleContextBuilder {
     const compactTask = compact(task, 512); const compactCommand = compact(command, 1024); const compactCwd = compact(cwd, 1024);
     const reason = safeMetadata(job.exit?.reason ?? 'unavailable'); const compactReason = compact(reason, 1024);
     return { truncated: origin !== rawOrigin || label !== safeLabel || compactTask !== task || compactCommand !== command || compactCwd !== cwd || (completion && reason !== compactReason), text: [
-      completion ? 'VSAgent job completion result' : 'VSAgent job output sample',
+      completion ? 'SessionPlane job completion result' : 'SessionPlane job output sample',
       `job=${label} id=${job.jobId} state=${job.state} ownership=${job.ownership}`,
       ...(completion ? [`exitCode=${job.exit?.code ?? 'unavailable'} signal=${safeMetadata(job.exit?.signal ?? 'none')} reason=${compactReason}`] : []),
       `origin=${origin} task=${compactTask}`,

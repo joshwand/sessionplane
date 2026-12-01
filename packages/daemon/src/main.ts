@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     throw error;
   }
   const liveServer = server;
-  const banner = `vsagent daemon listening on 127.0.0.1:${info.port} (pid ${process.pid}, build ${BUILD_ID})`;
+  const banner = `SessionPlane daemon listening on 127.0.0.1:${info.port} (pid ${process.pid}, build ${BUILD_ID})`;
   log('info', banner);
   console.error(banner);
 
@@ -86,8 +86,8 @@ async function main(): Promise<void> {
   let watchdog: RegistrationWatchdog | undefined;
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (reason: string): Promise<void> => shutdownPromise ??= (async () => {
-    log('info', `vsagent daemon shutting down: ${reason}`);
-    console.error(`vsagent daemon shutting down: ${reason}`);
+    log('info', `SessionPlane daemon shutting down: ${reason}`);
+    console.error(`SessionPlane daemon shutting down: ${reason}`);
     idle?.stop();
     await watchdog?.stopAndWait();
     await liveServer.close();
@@ -171,7 +171,7 @@ async function registeredDaemonIsLive(infoPath: string): Promise<boolean> {
 }
 
 main().catch((error) => {
-  log('error', `vsagent daemon failed to start: ${describeError(error)}`);
-  console.error('vsagent daemon failed to start:', error);
+  log('error', `SessionPlane daemon failed to start: ${describeError(error)}`);
+  console.error('SessionPlane daemon failed to start:', error);
   process.exit(1);
 });

@@ -93,7 +93,7 @@ describe('built daemon startup ownership', () => {
     expect(existsSync(bundle)).toBe(true);
     const root = mkdtempSync(join(tmpdir(), 'sessionplane-daemon-singleton-'));
     roots.push(root);
-    const home = join(root, 'vsagent');
+    const home = join(root, 'sessionplane');
     const contenders = Array.from({ length: 4 }, () => launch(home));
 
     let winner: { pid: number; port: number } | undefined;
@@ -107,7 +107,7 @@ describe('built daemon startup ownership', () => {
     );
     expect(contenders.filter(({ child }) => child.exitCode === null && child.signalCode === null).map(({ child }) => child.pid)).toEqual([winner!.pid]);
     expect(await fetch(`http://127.0.0.1:${winner!.port}/healthz`).then((response) => response.ok)).toBe(true);
-    expect(contenders.filter(({ child }) => child.pid !== winner!.pid).every(({ stderr }) => !stderr().includes('vsagent daemon listening'))).toBe(true);
+    expect(contenders.filter(({ child }) => child.pid !== winner!.pid).every(({ stderr }) => !stderr().includes('SessionPlane daemon listening'))).toBe(true);
 
     const winnerChild = contenders.find(({ child }) => child.pid === winner!.pid)!.child;
     winnerChild.kill('SIGKILL');
@@ -123,14 +123,14 @@ describe('built daemon startup ownership', () => {
       'recovery losers did not exit',
     );
     expect(recovering.filter(({ child }) => child.exitCode === null && child.signalCode === null).map(({ child }) => child.pid)).toEqual([replacement!.pid]);
-    expect(recovering.filter(({ child }) => child.pid !== replacement!.pid).every(({ stderr }) => !stderr().includes('vsagent daemon listening'))).toBe(true);
+    expect(recovering.filter(({ child }) => child.pid !== replacement!.pid).every(({ stderr }) => !stderr().includes('SessionPlane daemon listening'))).toBe(true);
     expect(replacement!.pid).not.toBe(winner!.pid);
   }, 30_000);
 
   it('releases startup ownership after publication fails and ignores a recycled unrelated registration pid', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sessionplane-daemon-startup-failure-'));
     roots.push(root);
-    const home = join(root, 'vsagent');
+    const home = join(root, 'sessionplane');
     mkdirSync(home, { recursive: true });
     // A directory cannot be atomically replaced by daemon.json publication.
     // The daemon must close and release daemon.lock after this failure.

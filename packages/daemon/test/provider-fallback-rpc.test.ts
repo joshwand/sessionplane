@@ -1558,7 +1558,7 @@ describe('provider fallback chain over RPC', () => {
 
     // No credential or secret value anywhere in the persisted state on disk
     // for this session, not just in the one file the switch path is known to
-    // write: walk every file vsagent left behind under the fixture and
+    // write: walk every file SessionPlane left behind under the fixture and
     // confirm neither secret appears in any of them.
     const filesToScan: string[] = [];
     const walk = (dir: string): void => {

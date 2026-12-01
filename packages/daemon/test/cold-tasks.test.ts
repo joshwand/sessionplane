@@ -149,7 +149,7 @@ describe('ColdTaskCache', () => {
     expect(cache.peek(EMPTY_SESSION)).toBeUndefined();
   });
 
-  // A session vsagent only observes has no runner to say what is running, so
+  // A session SessionPlane only observes has no runner to say what is running, so
   // the sidecar's own mtime is the only witness: a file written moments ago
   // belongs to a subagent still at work. Without this the panel's Follow
   // output, which is gated on a running task, was permanently out of reach

@@ -262,7 +262,7 @@ export function sessionActivityLine(session: Session): SessionActivityLine | und
  * The worktree's own directory name, for the rare session where that is not
  * already the branch name on the chip beside it.
  *
- * Worktrees are made branch-named — vsagent's own are, and `git worktree add`
+ * Worktrees are made branch-named — SessionPlane's own are, and `git worktree add`
  * defaults to it — so the basename and the branch are usually the same string,
  * and mock 4a's meta line spent width on saying it twice. The fact that a
  * session runs in a worktree at all is carried by the glyph on the branch chip
@@ -769,7 +769,7 @@ export interface SidebarTaskRow {
   affordance: TaskAffordance;
   /**
    * True when nothing on this row can be acted on: a row recovered from a
-   * sidecar, or a row under a session vsagent only observes. Both cases have
+   * sidecar, or a row under a session SessionPlane only observes. Both cases have
    * the same consequence — the extension holds no live handle on the task —
    * so the row leads to what can be read rather than to what can be driven.
    */

@@ -1,4 +1,4 @@
-// A subagent of a session vsagent only observes announces nothing. Its
+// A subagent of a session SessionPlane only observes announces nothing. Its
 // sidecar appears and grows on disk, and it stops growing when the run ends —
 // no event either way. So the daemon's periodic tick is what has to notice,
 // and it has to notice both edges: without the second one a row promoted to
@@ -163,7 +163,7 @@ async function waitForRowState(
   );
 }
 
-describe('a subagent of a session vsagent only observes', () => {
+describe('a subagent of a session SessionPlane only observes', () => {
   it('is broadcast as running while its sidecar grows, and as closed once it stops', async () => {
     const client = await connect();
     // A file written just now is a run in progress; the tick has to find it
