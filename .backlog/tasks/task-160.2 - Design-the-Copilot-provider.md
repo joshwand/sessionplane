@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:52Z'
-updated_date: '2026-12-01T21:24:43Z'
+updated_date: '2026-12-01T21:35:05Z'
 labels:
   - copilot
   - design
@@ -42,6 +42,8 @@ Turns the spike findings into a provider design and the implementation breakdown
 
 <!-- SECTION:NOTES:BEGIN -->
 [321db12a-5262-4555-9b1f-dfcc05a218e5] Opus planning agent drafted the design; orchestrator saved it to _memory/knowledgeBase/designs/copilot-provider.md (status proposed) and indexed it. Awaiting adversarial review and user approval before creating implementation subtasks.
+
+[321db12a-5262-4555-9b1f-dfcc05a218e5] Sonnet review found factual errors (streaming event, optional toolCallId, missing permission kinds), status gaps for unattached sessions, file collisions and oversized subtasks. User decisions 2026-12-01: download the runtime on demand pinned by sha256; shared ~/.copilot store with live-driver detection as a gate; GitHub MCP server on by default behind a setting; SDK telemetry off. A Sonnet agent applied the fixes and decisions (16 subtasks); orchestrator verified the ephemeral-event claims against session-events.d.ts and corrected the titles section. Awaiting user approval before creating subtasks.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
