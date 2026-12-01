@@ -17,6 +17,20 @@ export const SIDEBAR_SELECTOR = '#workbench\\.parts\\.sidebar';
 export const LAUNCH_TIMEOUT_MS = 60_000;
 export const SIDEBAR_TIMEOUT_MS = 60_000;
 export const SETTLE_MS = 1_500;
+export const SIDEBAR_WIDTH = 520;
+export const SASH_SELECTOR = '.monaco-workbench .monaco-sash.vertical';
+export const STEP_TIMEOUT_MS = 30_000;
+export const EDITOR_SELECTOR = '#workbench\\.parts\\.editor';
+// Webview DOM classes from the chat panel's diff cards (a <details> element, open once expanded).
+export const DIFF_CARD_SELECTOR = 'details.diff-card';
+// Session title in the word-stats demo project: a transcript with Read calls and an Edit diff.
+export const CHAT_SESSION_TITLE = 'Count_words punctuation stripping';
+export const COMMAND_PALETTE_KEY = 'Meta+Shift+P';
+export const SETTINGS_COMMAND_TITLE = 'SessionPlane: Open Settings';
+export const SETTINGS_MARKER_TEXT = 'Providers';
+export const CLOSE_SECONDARY_BAR_COMMAND_TITLE = 'View: Close Secondary Side Bar';
+export const CLEAR_NOTIFICATION_COMMANDS = ['Notifications: Hide Notification Toasts', 'Notifications: Clear All Notifications'];
+export const SHOT_EXTENSION = '.png';
 export const DAEMON_STATE_DIR = '.sessionplane';
 export const DAEMON_FILE = 'daemon.json';
 export const DAEMON_COMMAND_MARKER = 'daemon';
@@ -33,6 +47,7 @@ export function captureLayout(root) {
     stateDir: path.join(base.homeDir, DAEMON_STATE_DIR),
     daemonFile: path.join(base.homeDir, DAEMON_STATE_DIR, DAEMON_FILE),
     sidebarShot: path.join(root, 'out', 'sidebar.png'),
+    shotsDir: path.join(root, 'out'),
   };
 }
 
@@ -78,4 +93,36 @@ export function isDaemonCommand(command) {
 /** True when every project name occurs in the text. */
 export function showsAllProjects(text, names) {
   return names.every((n) => text.includes(n));
+}
+
+/** Output path for a named shot. */
+export function shotPath(layout, name) {
+  return path.join(layout.shotsDir, `${name}${SHOT_EXTENSION}`);
+}
+
+/** Picks the steps to run: all in declared order, or only the named ones (unknown names throw). */
+export function selectSteps(steps, only) {
+  if (!only || only.length === 0) return steps;
+  const known = steps.map((s) => s.name);
+  const unknown = only.filter((n) => !known.includes(n));
+  if (unknown.length) throw new Error(`Unknown shot(s): ${unknown.join(', ')} (known: ${known.join(', ')})`);
+  return steps.filter((s) => only.includes(s.name));
+}
+
+/** Parses `--only a,b` / `--only=a,b` and `--skip-build` from argv. */
+export function parseCaptureArgs(argv) {
+  const out = { only: [], skipBuild: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--skip-build') out.skipBuild = true;
+    else if (a === '--only') out.only = (argv[++i] ?? '').split(',').filter(Boolean);
+    else if (a.startsWith('--only=')) out.only = a.slice(7).split(',').filter(Boolean);
+    else throw new Error(`Unknown argument: ${a}`);
+  }
+  return out;
+}
+
+/** Drag target for the sidebar sash: same y, x moved by the width still needed (never negative). */
+export function sashDragTarget(sashX, sashY, currentWidth, wantedWidth) {
+  return { x: sashX + Math.max(0, wantedWidth - currentWidth), y: sashY };
 }
