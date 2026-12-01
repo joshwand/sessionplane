@@ -44,7 +44,7 @@ Its README further directs users to Anthropic's Commercial Terms of Service
 (https://www.anthropic.com/legal/commercial-terms) and Privacy Policy
 (https://www.anthropic.com/legal/privacy). Package home:
 https://github.com/anthropics/claude-agent-sdk-typescript. The MIT license of
-vsagent does not apply to this package.
+SessionPlane does not apply to this package.
 `;
 
 function fail(message) {
@@ -95,9 +95,9 @@ function render(packages) {
   const lines = [];
   lines.push(`# Third-party notices
 
-The vsagent VSIX bundles the third-party packages listed below into
+The SessionPlane VSIX bundles the third-party packages listed below into
 \`dist/extension.js\`, \`dist/daemon.mjs\`, \`dist/job-supervisor.mjs\` and the
-\`dist/webview\` scripts. vsagent itself is licensed under the MIT License (see
+\`dist/webview\` scripts. SessionPlane itself is licensed under the MIT License (see
 \`LICENSE\`).
 
 The list was derived from the source maps that the build emits for those

@@ -34,7 +34,7 @@ const VSCODE_DIR = `${SANDBOX_HOME}/vscode`;
 const DOWNLOADED_VSCODE_BIN = `${VSCODE_DIR}/bin/code`;
 const USER_DATA_DIR = `${SANDBOX_HOME}/vscode-data`;
 const EXTENSIONS_DIR = `${SANDBOX_HOME}/vscode-ext`;
-const REMOTE_VSIX = `${SANDBOX_HOME}/vsagent.vsix`;
+const REMOTE_VSIX = `${SANDBOX_HOME}/sessionplane.vsix`;
 // Flags measured as needed: workspace trust prompt and welcome tab otherwise
 // block the palette flow. --no-sandbox, --disable-gpu and --disable-dev-shm-usage
 // were measured as unnecessary in the custom template.
@@ -163,7 +163,7 @@ export async function launchVsCode(sbx, { bin, flags, env = {}, log = console.lo
   return code;
 }
 
-/** Reveals the vsagent view container via the command palette. */
+/** Reveals the SessionPlane view container via the command palette. */
 export async function revealAgentView(sbx) {
   await sbx.press(["ctrl", "shift", "p"]);
   await sleep(PALETTE_STEP_MS);

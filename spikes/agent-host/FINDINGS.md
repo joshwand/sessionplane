@@ -50,7 +50,7 @@ Runs headless on macOS without a VS Code window:
 Source: `src/vs/platform/agentHost/node/claude` and
 `src/vs/platform/agentHost/node/codex` in microsoft/vscode.
 
-| vsagent need | Claude adapter | Codex adapter |
+| SessionPlane need | Claude adapter | Codex adapter |
 | --- | --- | --- |
 | Permission requests | `canUseTool` | `requestApproval` handlers |
 | Input mid-turn | Prompt queue | `turn/steer` |

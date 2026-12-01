@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update vsagent from the latest GitHub Release.
+# Install or update SessionPlane from the latest GitHub Release.
 # Requires: gh (authenticated), and `code` on the PATH.
 set -euo pipefail
 
