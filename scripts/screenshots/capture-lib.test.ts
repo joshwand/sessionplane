@@ -68,7 +68,7 @@ describe('capture-lib', () => {
 
   it('parses --live and defaults it to off', () => {
     expect(parseCaptureArgs([]).live).toBe(false);
-    expect(parseCaptureArgs(['--live', '--only', 'dock', '--skip-build'])).toEqual({ only: ['dock'], skipBuild: true, live: true });
+    expect(parseCaptureArgs(['--live', '--only', 'permission', '--skip-build'])).toEqual({ only: ['permission'], skipBuild: true, live: true });
   });
 
   it('skips live steps unless --live is given', () => {

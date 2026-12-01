@@ -54,11 +54,8 @@ export const COMPOSER_SELECTOR = 'textarea';
 export const BLOCKING_BAR_SELECTOR = '.blocking-bar';
 export const PERMISSION_DENY_SELECTOR = '.blocking-bar button.deny';
 export const PERMISSION_ALLOW_SELECTOR = '.blocking-bar button.allow';
-export const DOCK_SELECTOR = '#background-work-dock';
-export const DOCK_ROW_SELECTOR = '.background-work-row';
 export const APP_ROOT_SELECTOR = '.app';
 export const PERMISSION_PROMPT = 'Use the Bash tool to run exactly this command and nothing else: touch notes.txt';
-export const DOCK_PROMPT = 'Use the Agent tool with run_in_background set to true to start a general-purpose subagent whose task is to run `sleep 90` with Bash and then reply "done". Do not wait for it; reply "started" right away.';
 // Live shots are written here first and promoted to the final name after the privacy scan.
 export const PENDING_DIR_NAME = '.pending';
 

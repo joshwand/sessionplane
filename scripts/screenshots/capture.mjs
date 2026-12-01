@@ -18,7 +18,7 @@ import {
   SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS, EDITOR_SELECTOR, DIFF_CARD_SELECTOR, CHAT_SESSION_TITLE, COMMAND_PALETTE_KEY,
   SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
   API_KEY_ENV, NEW_SESSION_COMMAND_TITLE, PERMISSION_MODE_ASKING, LIVE_STEP_TIMEOUT_MS, COMPOSER_SELECTOR, BLOCKING_BAR_SELECTOR,
-  PERMISSION_ALLOW_SELECTOR, PERMISSION_DENY_SELECTOR, DOCK_SELECTOR, DOCK_ROW_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, DOCK_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
+  PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
   liveSettings, newPaths, planSteps,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
@@ -218,24 +218,6 @@ const STEPS = [
       await frame.locator(PERMISSION_DENY_SELECTOR).first().click();
       await frame.locator(BLOCKING_BAR_SELECTOR).first().waitFor({ state: 'detached', timeout: STEP_TIMEOUT_MS });
       await sleep(SETTLE_MS * 3);
-    },
-  },
-  {
-    name: 'dock',
-    live: true,
-    async run({ page, layout }) {
-      const frame = await startLiveSession(page, DOCK_PROMPT);
-      // The command may or may not need approval; approve it if asked, then wait for the dock.
-      const deadline = Date.now() + LIVE_STEP_TIMEOUT_MS;
-      while (!(await frame.locator(DOCK_SELECTOR).first().isVisible())) {
-        if (Date.now() > deadline) throw new Error('Background work dock never appeared');
-        if (await frame.locator(PERMISSION_ALLOW_SELECTOR).first().isVisible()) await frame.locator(PERMISSION_ALLOW_SELECTOR).first().click();
-        await sleep(POLL_MS);
-      }
-      await frame.locator(`${DOCK_SELECTOR} .background-work-toggle`).first().click().catch(() => {});
-      await clearNotifications(page);
-      await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: stepShotPath(this) });
     },
   },
 ];
