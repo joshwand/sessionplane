@@ -2,9 +2,10 @@
 
 Status: approved 2026-12-01 (TASK-160.2). Subtask 1 (TASK-160.3: flag, SDK wrapper,
 pool, bundling) is implemented and merged into the integration branch `task-160-integration`
-(section 10). Subtask 2 (TASK-160.4: runner, minimal feed, text items) is implemented
-on its own branch, awaiting merge into the integration branch. No Copilot code is on
-main yet. Evidence: the TASK-160.1 spike
+(section 10), as are subtasks 2 to 6 (TASK-160.4 to 160.8: runner and feed,
+permissions and interruption, item adapters, extension and webview provider
+generalisation) and the subtask 10 investigation (TASK-160.12, outcome approved). No
+Copilot code is on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -70,7 +71,7 @@ Implements `Runner` from `packages/daemon/src/runners/runner.ts` with `kind: 'co
 | `send(text, attachments)` | `session.send({ prompt, attachments })` | Attachment shapes in section 5 [T]; `mode: 'enqueue'` default [T]. |
 | `interrupt` | `session.abort()` | Cancels pending permissions; `session.idle {aborted: true}` within about 10 ms [V]. |
 | `sendsAfterInterruptAck` | `false` | Interrupt-and-send waits for `session.idle`, like Codex; about 10 ms in the spike. |
-| `turnActive` | true from `assistant.turn_start` to `session.idle` | `session.idle`, not `assistant.turn_end`, because one prompt spans several model turns [V]. Events carrying an `agentId` (subagent events [T]) are filtered out of turn and status tracking. |
+| `turnActive` | true from a send or `assistant.turn_start` to `session.idle`, including while a permission card holds the status at `needs-input` [V] | `session.idle`, not `assistant.turn_end`, because one prompt spans several model turns [V]. Events carrying an `agentId` (subagent events [T]) are filtered out of turn and status tracking. |
 | `setModel` / `onModelChanged` | `session.setModel()` [V]; `session.start.selectedModel` [V]; `session.model_change` [T] | |
 | `listModels` | `client.listModels()` [V] | Pricing units in section 6. |
 | `getContextUsage` / `onContextUsage` | `session.usage_info {tokenLimit, currentTokens}` [V] | |
@@ -107,7 +108,7 @@ and may be absent on older runtimes. The runner:
    `write` and `read`, the path); a payload mismatch is not paired.
 3. Uses the event's `requestId` as SessionPlane's `requestId` and emits
    `onPermissionRequest`.
-4. Resolves an unpaired handler with `{kind: 'reject', feedback: 'timed out'}` after
+4. Resolves an unpaired handler with `no-result` (see Decision results) after
    a pairing timeout (30 s [A]), and drops an unpaired `permission.requested` event
    after the same timeout, with a notice. Neither side is allowed to wait forever.
 5. Rejects a paired request with the same result after 10 minutes without a user
@@ -205,9 +206,11 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   run on a sha256 mismatch).
 - **Workspace trust.** Untrusted workspaces do not start Copilot sessions, matching
   how profiles treat untrusted workspaces (see `model-picker.md` and
-  `model-catalog-discovery.md`). The extension withholds the Copilot option and the
-  daemon rejects `sessions.create` for it when the extension marks the workspace
-  untrusted [A].
+  `model-catalog-discovery.md`). The extension offers Copilot in New Session only
+  when the daemon advertises `capabilities.copilotProvider` and the workspace is
+  trusted, and refuses a Copilot start after the pick if either check fails. The
+  daemon does not check trust: no protocol field carries it, so a daemon-side check
+  needs a protocol change.
 
 ## 4. History, feed and catalog
 
@@ -276,11 +279,12 @@ event-index cursor.
 | --- | --- |
 | `user.message` | user item with attachments |
 | `assistant.message` (text, `toolRequests`) | assistant text plus tool-call items |
-| `assistant.reasoning` (`content`, `reasoningId`) | thinking item. `getEvents()` lists it after the `assistant.message` it belongs to [V], so a reopened chat shows thinking below the answer unless subtask 4 reorders it |
+| `assistant.reasoning` (`content`, `reasoningId`) | thinking item. `getEvents()` lists it after the `assistant.message` it belongs to [V]; snapshots move it ahead of the message with the same `apiCallId` (else the turn's first message). Live events keep arrival order, since the feed only appends or replaces |
 | `tool.execution_start/complete` | tool run result; failures carry the error (deny feedback appears here [V]) |
 | `bash` tool / `shell` permission | shared Bash presentation (`fullCommandText`, `intention`) |
-| write tools / `write` permission | `EditCards`/`DiffCard` via `ToolFileView` where the payload has a diff or contents [A] |
-| `permission.requested/completed` | permission replay state |
+| write tools / `write` permission | `Edit` (or `Write` for a create) with `structuredPatch` hunks, rendered by `EditCards`/`DiffCard`. The pending `permission.requested` carries `diff`, `fileName` and `fileEdits` with before and after contents; `tool.execution_complete` carries `fileEdits: [{path, kind: create\|edit\|delete}]` and a unified diff in `result.detailedContent` [V for edit]. Edits are recognised by `fileEdits` or a write permission, never by diff-looking text, because `view` results also look like diffs. |
+| `assistant.message` `reasoningText` / `reasoningBlocks` | thinking item, the same id as a separate `assistant.reasoning` event so it shows once [V] |
+| `permission.requested/completed` | pending: a static `permission-request` transcript line beside the interactive card; resolved: a `system` item with the same id and subtype `copilot-permission-approved`, `-denied` or `-cancelled`. A cancelled permission also fails its uncompleted tool. |
 | `session.compaction_*` [T] | compaction boundary |
 | `subagent.*` [T] | inline child lane (scoped later) |
 | `session.usage_checkpoint`, `assistant.usage` | context accounting, not rendered |
@@ -356,15 +360,17 @@ kinds in `PermissionRequest` [T; `shell` V]: `shell`, `write`, `read`, `mcp`, `u
 | `url` | `WebFetch` with url |
 | `memory`, `custom-tool`, `hook`, `extension-management`, `workflow`, `extension-permission-access`, `extension-env-access` | Copilot kind or tool name, input passed through, generic card |
 
-`toolUseId` is `toolCallId` when present. A kind not in this table (a newer runtime)
-gets the generic card.
+`toolUseId` is `toolCallId` when present; with a Claude model it is an
+Anthropic-style `toolu_…` id [V]. A kind not in this table (a newer runtime) gets the
+generic card. Read-only shell commands (`commands[].readOnly: true`, for example
+`echo`) never reach the handler [V].
 
 **Decision results.**
 
 | Situation | Result | Reason |
 | --- | --- | --- |
 | User allows | `approve-once` [V] | One request. |
-| User allows for session | `approve-for-session` [T] | Held by the runtime for the session only. |
+| User allows for session | `approve-for-session` with an optional `approval`; for `shell`, `{kind: 'commands', commandIdentifiers}` [V] | Held by the runtime for the session only, and echoed back as `approved-for-session`. It covers command identifiers only: a command that redirects output to a file prompts again [V]. Reaching it over RPC needs a scope on `permissions.respond` (TASK-160.17). |
 | User denies | `{kind: 'reject', feedback}` [V] | Feedback reaches the model and appears in the tool result. |
 | 10-minute timeout | `{kind: 'reject', feedback: 'timed out'}` | The request was not answered, so it is refused. |
 | Runner detach, daemon shutdown | `user-not-available` [T] | No user can answer; distinct from a human refusal. |
@@ -392,8 +398,10 @@ permission-mode setting:
 Unknown or unlisted kinds always prompt, in every mode except bypass, and are never
 auto-approved under `acceptEdits`.
 
-Copilot `autopilot` is not exposed. `session.mode_changed` [T] drives
-`onPermissionModeChanged`.
+Copilot `autopilot` is not exposed. The runner reports the mode when
+`setPermissionMode` is called; mapping `session.mode_changed` [T] to
+`onPermissionModeChanged` is not implemented, and plan mode through
+`session.rpc.mode.set` is unit-tested only.
 
 ## 8. Feature parity
 
@@ -402,7 +410,7 @@ Copilot `autopilot` is not exposed. `session.mode_changed` [T] drives
 | Create, send, stream text and thinking | yes | yes | supported [V] |
 | Resume after the runner stops | yes | yes | supported [V] |
 | Permission prompts, allow and deny | yes | yes | supported [V] |
-| Allow for session | yes | yes | supported [T] |
+| Allow for session | yes | yes | runner only [V]; RPC scope pending (TASK-160.17) |
 | Interrupt and interrupt-and-send | yes | yes | supported [V] |
 | Model list and switching | yes | yes | supported [V] |
 | Context usage | yes | yes | supported [V] |
@@ -411,7 +419,7 @@ Copilot `autopilot` is not exposed. `session.mode_changed` [T] drives
 | Live titles | yes | yes | supported [V event] |
 | Read state, unread | yes | yes | supported |
 | Search with jump to item | yes | thread only | supported |
-| Image attachments | yes | yes | supported [T] |
+| Image attachments | yes | yes | scoped to TASK-160.17: the composer accepts images for Copilot, but the runner currently drops attachments with a notice |
 | Text and PDF file attachments | yes | no | scoped later [T] |
 | `/compact`, `/rename` | yes | yes | scoped later [T] |
 | Native Copilot slash commands and skills | n/a | no | scoped later |
@@ -453,12 +461,16 @@ Other risks:
   check `cliVersion`.
 - **Built-in `github-mcp-server`** connects at startup [V] and widens the tool
   surface; decision 3 leaves it on and makes it a setting.
-- **Two-provider assumptions in code.** Many sites treat "not Codex" as Claude
-  (for example `chat-panel.ts` `codexSessions`, `useIsCodex`). Non-test comparisons
-  against `'codex'`: protocol 4 in 2 files, daemon 44 in 13 (`server.ts` 26),
-  extension 19 in 3 (`settings-service.ts` 14), webview 17 in 7 (`App.tsx` 6).
-  Explicit `=== 'claude'`: protocol 1, daemon 13, extension 6, webview 5. Each needs
-  review; every `else` branch is a latent bug for a third provider.
+- **Two-provider assumptions in code.** The extension and webview are swept: the
+  extension uses exhaustive provider lists (`AGENT_PROVIDERS`, `isAgentProvider` in
+  `preferences.ts`, a `sessionProviders` map in `chat-panel.ts`, the context key
+  `sessionplane.nonClaudeChat` for menus without Claude-only controls), and the webview
+  routes every provider check through a `Record<AgentProvider, ProviderCapabilities>`
+  table (`providerCapabilities.ts`). The webview settings views and the session-view
+  `SettingsDefaults` type still list Claude and Codex only (profiles subtask). The
+  daemon has not been swept: `prepareJobSessionMessage` still maps any non-Codex
+  provider to Claude, and other `server.ts` sites need review as later subtasks touch
+  them.
 - **ACP alternative.** If GitHub deprecates the SDK in favour of ACP, TASK-9.8 is the
   fallback.
 
