@@ -321,7 +321,7 @@ readable as plain Markdown on GitHub and in any doc tool.
 | Per-harness supported/unsupported lists | same, filtered by harness | same |
 | Commands reference | `contributes.commands` and `contributes.menus` | `scripts/docs/generate.mjs commands` |
 | Settings reference | `contributes.configuration` | `scripts/docs/generate.mjs settings` |
-| Shipped provider profiles table (into the Provider profiles page) | `PROVIDER_PRESETS` from the built `@sessionplane/protocol` | `scripts/docs/generate.mjs providers` |
+| Shipped provider profiles table (into the Provider profiles page) | `PROVIDER_PRESETS` from the built `@sessionplane/protocol` | `scripts/docs/generate.mjs providers` (built, TASK-165.3; logic in `providers-lib.mjs`; needs `pnpm --filter @sessionplane/protocol build` first and says so when `dist` is missing) |
 | Screenshot list for contributors | `docs/data/screenshots.yaml` (section 4) | `scripts/docs/generate.mjs screenshots` |
 
 Feature matrix data. No single place in code defines harness capabilities today.
@@ -372,9 +372,9 @@ descriptions from `docs/data/command-notes.yaml` and fails when a command has no
 
 Drift check. `scripts/docs/generate.mjs --check` regenerates every block in
 memory and exits non-zero, naming the file and block, when the committed text
-differs. `pnpm docs:check` runs that, then the doc build and a link check. Only
-the `harness-matrix` block exists so far, so `pnpm docs:check` currently runs only
-that check; TASK-165.5 adds the build, link check and CI wiring.
+differs. `pnpm docs:check` runs that, then the doc build and a link check. The
+`harness-matrix` and `providers` blocks exist so far, and `pnpm docs:generate` /
+`pnpm docs:check` run both; TASK-165.5 adds the build, link check and CI wiring.
 The repository has no workflow that runs on pull requests today (`release.yml`
 runs on tags, `verify-cloud.yml` on manual dispatch), so this design adds a docs
 workflow on pull requests and pushes to `main`, and adds `generate --check` to
