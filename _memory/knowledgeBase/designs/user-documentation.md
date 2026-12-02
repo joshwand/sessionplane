@@ -1,6 +1,6 @@
 # User documentation: content and maintenance
 
-Status: proposed, awaiting approval (TASK-164). Covers what the user-facing
+Status: approved direction (TASK-164); decisions are listed in section 7. Covers what the user-facing
 documentation contains and how it is generated and kept current. The choice of
 documentation tool and hosting is in
 [user-documentation-tooling.md](user-documentation-tooling.md); this design
@@ -333,7 +333,7 @@ The generator validates the file with a zod schema (zod is already a protocol
 dependency): every harness has a value for every feature, every `partial` or `no`
 has a note, every `evidence` path exists. Moving capability flags into
 `@sessionplane/protocol` so the UI and the docs read the same table is a larger
-refactor and an open question.
+refactor, planned for later (decision 1).
 
 Commands and settings come straight from `packages/extension/package.json`, which
 VS Code itself reads, so they cannot disagree with the product. Descriptions for
@@ -478,46 +478,46 @@ that any tool can consume.
 | 2 | Commands and settings generators from `package.json`, `command-notes.yaml`, output into `docs/reference/commands.md` and `settings.md`. | 1 (generator script) | no |
 | 3 | Shipped provider table generator from `PROVIDER_PRESETS`; replace the table in `docs/providers.md`. | 1 | no |
 | 4 | Docs site scaffold: config, navigation from section 2, front matter convention, move `docs/providers.md` into the authentication pages as-is, local build command. | tooling decision | yes |
-| 5 | Docs workflow on pull requests and `main`: build, internal link check, `generate --check`; add `generate --check` to `release.yml`. | 1, 4 | yes (build command) |
+| 5 | Docs workflow on pull requests that change `site/`: build, internal link check, `generate --check`, typecheck and tests, build artifact. Add `generate --check`, docs build and deploy to `release.yml`. | 1, 4 | yes (build command) |
 | 6 | Screenshot manifest `docs/data/screenshots.yaml`; `capture.mjs` reads it; manifest-versus-pages check. No new shots. | 4 | no |
 | 7 | Cached shots, batch A: install icon, new-session pickers, sidebar search, filter and context menu, worktrees menu. | 6 | no |
 | 8 | Cached shots, batch B: settings sections with demo profile settings, scope view, chat composer (slash, `@`-file, model and mode pickers, diff, subagent, fork). May need a new demo recording with a subagent. | 6 | no |
 | 9 | Live shots: question card, plan review, background dock and composer summary. | 6 | no |
-| 10 | Codex demo recording and Codex shots. | 6, open question 4 (Codex demo sign-in) | no |
+| 10 | Codex demo recording and Codex shots (deferred: decision 4). | 6 | no |
 | 11 | Pages: Overview, Install, Getting started. | 4, 7 | admonition syntax |
-| 12 | Pages: authentication cluster (overview, CLI sign-in, provider profiles, gateways and proxies, environment and secrets, fallback with its limitation). Correct the fallback description. | 3, 4, 8 | admonition and tab syntax |
+| 12 | Pages: authentication cluster (overview, CLI sign-in, provider profiles, gateways and proxies, environment and secrets, no fallback page until TASK-31 closes). | 3, 4, 8 | admonition and tab syntax |
 | 13 | Pages: feature support, Claude Code, Codex, harness template. | 1, 4, 8, 10 | yes |
 | 14 | Pages: sidebar, chat, approvals, worktrees, background work. | 4, 7, 8, 9 | admonition syntax |
 | 15 | Pages: settings screen, environment variable reference, privacy and data locations. | 2, 4, 8 | admonition syntax |
 | 16 | Page: troubleshooting; move the `CONTRIBUTING.md` troubleshooting section and leave a link. | 4 | admonition syntax |
 | 17 | README handoff: trim to the sections in section 1, link to the published site. Rules: `AGENTS.md`, backlog definition of done, PR template, sources-to-pages report script. | 5, 11 to 16 | no |
-| 18 | Publish: hosting and deploy workflow, custom domain if any. | tooling decision, 5 | yes |
+| 18 | Publish: GitHub Pages deploy from `release.yml`, `sessionplane.sh/docs`. | tooling decision, 5 | yes |
 | later | Image diff script with time masks; light theme variant; FAQ; Copilot page when it reaches main; capability flags in protocol. | as noted | mixed |
 
 Steps 1 to 3 and 6 to 10 can start before the tooling decision. Steps 7, 8 and 9
 touch `capture.mjs` and must run in sequence; steps 11 to 16 touch separate pages
 and can run in parallel once the scaffold exists.
 
-## 7. Open questions
+## 7. Decisions (TASK-164)
 
-1. Feature matrix source: (a) hand-maintained `docs/data/harness-features.yaml`
-   with evidence paths, as proposed; (b) move harness capability flags into
-   `@sessionplane/protocol` so the UI and docs share one table (a refactor of the
-   `provider === 'codex'` checks); (c) start with (a) and plan (b) later.
-2. Release scope: does the first public release need the whole v1 set in section
-   2, or would Install, Getting started, Authentication, the harness pages and
-   Troubleshooting be enough, with the rest following?
-3. Should the docs workflow on pull requests also run `pnpm typecheck` and
-   `pnpm test`, given no pull-request CI exists today?
-4. Codex screenshots need a Codex sign-in or OpenAI-compatible key for recording
-   demo sessions. Which account should the recorder use: (a) the maintainer's
-   Codex sign-in, run locally; (b) an OpenRouter key through a profile; (c) skip
-   Codex shots for v1?
-5. Light-theme screenshots: (a) dark only; (b) both themes from the start.
-6. Fallback chains are documented as working in `docs/providers.md`, but the daemon
-   does not apply them on create or resume yet. Document fallback in v1 with that
-   limitation, or leave it out until TASK-31 closes?
-7. Should the published site track the latest release (with "Unreleased" notices
-   for merged work, as proposed) or track `main`?
-8. Is `docs/codex-acceptance.md` fine to keep in `docs/` next to user pages, or
-   should contributor material move to a separate directory the doc build excludes?
+1. Feature matrix source: a hand-maintained YAML data file with evidence paths
+   now; capability flags in `@sessionplane/protocol` later.
+2. First public release scope: Install, Getting started, the authentication
+   pages, the harness pages (with the feature matrix) and Troubleshooting. The
+   other v1 pages follow.
+3. The pull-request docs workflow runs typecheck and tests as well, and runs only
+   when the pull request changes `site/` (see the tooling design).
+4. Codex screenshots are skipped for now; step 10 waits until Codex demo
+   recording exists.
+5. Screenshots are dark theme only.
+6. Fallback on quota errors is left out of the docs until TASK-31 closes, and
+   the overstated description in `docs/providers.md` is corrected now.
+7. The site tracks the latest release, with "Unreleased" notices for merged work;
+   docs build and publish run in the tag-push release workflow.
+8. Contributor material such as `docs/codex-acceptance.md` moves out of `docs/`
+   to a directory the doc build excludes.
+
+Site source lives in a top-level `site/`, published at `sessionplane.sh/docs`.
+Paths in this design under `docs/` for pages, data files and images are
+provisional; the scaffold step (step 4) fixes the layout under `site/`, keeping
+the README hero image reachable from the README.

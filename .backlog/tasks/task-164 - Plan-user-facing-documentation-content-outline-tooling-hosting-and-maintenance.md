@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-02T03:49:03Z'
-updated_date: '2026-12-02T03:54:18Z'
+updated_date: '2026-12-02T04:09:17Z'
 labels: []
 dependencies: []
 ordinal: 326152
@@ -21,10 +21,10 @@ The README now carries only a hero screenshot, and users need real documentation
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A design in _memory/knowledgeBase/designs/ compares documentation tools against criteria for this project and recommends one with reasons
-- [ ] #2 The design compares GitHub Pages and the Dokploy server for hosting and recommends one
-- [ ] #3 The design gives a page-level outline covering at least installs, authentication scenarios, per-harness pages, a full feature-support matrix, the settings screen and troubleshooting
-- [ ] #4 The design describes how docs and their screenshots are generated, kept in sync with the code, and reviewed
+- [x] #1 A design in _memory/knowledgeBase/designs/ compares documentation tools against criteria for this project and recommends one with reasons
+- [x] #2 The design compares GitHub Pages and the Dokploy server for hosting and recommends one
+- [x] #3 The design gives a page-level outline covering at least installs, authentication scenarios, per-harness pages, a full feature-support matrix, the settings screen and troubleshooting
+- [x] #4 The design describes how docs and their screenshots are generated, kept in sync with the code, and reviewed
 <!-- AC:END -->
 
 ## Definition of Done
@@ -37,6 +37,8 @@ The README now carries only a hero screenshot, and users need real documentation
 
 <!-- SECTION:NOTES:BEGIN -->
 [bd367283-2052-4d8e-860e-cea2082be935] Two Opus planning agents wrote _memory/knowledgeBase/designs/user-documentation-tooling.md (recommends Astro Starlight on GitHub Pages via Actions; Material for MkDocs in maintenance mode, Zensical beta; Dokploy previews discouraged for public repos) and user-documentation.md (site map with sources of truth and screenshots per page, generated matrix/commands/settings/provider tables with --check drift mode, screenshot manifest of about 30 steps, maintenance rules, 18-step phased plan). Found: docs/providers.md overstates quota fallback (TASK-31 open); harness capabilities are not defined in one place in code. Awaiting user answers to the open questions in both designs.
+
+[bd367283-2052-4d8e-860e-cea2082be935] User decisions recorded in both designs: Starlight on GitHub Pages; top-level site/ outside the default build; sessionplane.sh/docs; PR workflow only on site/ changes (build, links, drift, typecheck, tests, artifact); plain .md with .mdx only for tabs; YAML feature matrix now, protocol flags later; first release = install, getting started, auth, harness pages + matrix, troubleshooting; Codex shots deferred; dark only; fallback omitted until TASK-31 and docs/providers.md corrected; site tracks latest release, so build and deploy go in the tag-push release.yml; contributor docs leave docs/; Dokploy exists but stays the fallback host.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

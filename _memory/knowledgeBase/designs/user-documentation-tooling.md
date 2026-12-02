@@ -213,14 +213,14 @@ Reasons:
 
 Shape of the setup (details for the implementation task):
 
-- A workspace package for the site (location is open question 1, workspace placement),
+- A top-level `site/` workspace package, excluded from the default build,
   with a `docs:build` script that runs the reference generators and then
   `astro build`.
-- PR workflow: build the site and run a link check on every pull request that
-  touches docs or the inputs to generated pages; upload the build as an artifact.
-  No hosted previews at first.
-- Deploy workflow: on push to `main`, build and deploy with
-  `actions/deploy-pages`.
+- PR workflow: runs only when a pull request changes `site/`; builds the site,
+  checks links, runs the drift check, typecheck and tests, and uploads the build
+  as an artifact. No hosted previews.
+- Deploy: the tag-push release workflow builds and deploys with
+  `actions/deploy-pages`, so the site tracks the latest release.
 - Screenshot convention: the Playwright pipeline writes `name.light.png` and
   `name.dark.png` at 2x; the site shows the variant matching Starlight's
   `data-theme` and sets display width to half the pixel width.
@@ -249,21 +249,27 @@ Exit path:
 - Hosting is a static directory and a DNS record; moving off GitHub Pages is a
   deploy-step change and a CNAME update.
 
-## Open questions
+## Decisions (TASK-164)
 
-1. Workspace placement: should the site be a workspace package under `packages/`
-   (built by `pnpm -r build`), or a top-level `site/` directory added to
-   `pnpm-workspace.yaml` and excluded from the default build? The existing `docs/`
-   directory holds developer and acceptance material and is not a good home.
-2. Domain: is there a product domain now, and should docs start at
-   `docs.<domain>`, `<domain>/docs`, or the default `<owner>.github.io/sessionplane`
-   until the website exists?
-3. PR previews: is a PR build check plus downloadable artifact enough, or are
-   hosted per-PR preview URLs wanted (which points to Cloudflare or Netlify rather
-   than GitHub Pages or Dokploy)?
-4. GitHub readability: how much does it matter that doc pages render cleanly in
-   the GitHub file view? (a) Not important, use MDX where useful; (b) prefer plain
-   `.md` and limit MDX to a few pages; (c) required, which favors Zensical.
-5. Dokploy: is there an existing Dokploy server already maintained for other
-   reasons? If so, its marginal maintenance cost is lower than assessed here,
-   though the public-repo preview caveat still applies.
+1. Tool and hosting: Astro Starlight on GitHub Pages.
+2. Workspace placement: a top-level `site/` directory in `pnpm-workspace.yaml`,
+   excluded from the default `pnpm -r build`.
+3. Domain: docs are served at `sessionplane.sh/docs`; the root of the domain is
+   left for the future product website.
+4. Pull-request checks: a workflow runs only when a pull request changes files
+   under `site/`. It builds the site, checks internal links, runs the
+   generated-content drift check, runs typecheck and tests, and uploads the built
+   site as an artifact. No hosted previews. A code-only change that makes
+   generated pages stale is caught by the drift check in the release workflow,
+   not on the pull request.
+5. Authoring: plain `.md` with `:::note` asides by default; `.mdx` only for the
+   few pages that need tabs or components.
+6. Publishing: the site tracks the latest release, so the docs build and deploy
+   run in the tag-push release workflow (`release.yml`) rather than on push to
+   `main`.
+7. Screenshots are dark theme only for now; the light/dark variant convention
+   above is deferred.
+8. Dokploy: a Dokploy server is already maintained, which lowers its marginal
+   cost. GitHub Pages remains the choice because previews are not wanted and the
+   public-repo preview caveat still applies; Dokploy stays the fallback host if
+   GitHub Pages stops fitting.
