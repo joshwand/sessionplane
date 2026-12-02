@@ -2,6 +2,8 @@
 
 A command center for your coding-agent harnesses, such as Claude Code and Codex. Each session gets a full chat interface inside your IDE, where you start, resume and steer agents, approve their requests, and review their edits. Every session on your machine is in one place, including the ones you started in a terminal, so you can pick any of them up and keep going.
 
+<img src="docs/images/hero.png" width="1440" alt="The VS Code window with the SessionPlane Sessions view on the left, listing sessions for three projects, and a chat on the right showing Read tool calls and an expanded diff of a Python file">
+
 SessionPlane works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
 
 Today SessionPlane runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).

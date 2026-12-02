@@ -85,6 +85,10 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which repeats typec
 
 See [_memory/basicTruths/repoStructure.md](_memory/basicTruths/repoStructure.md) for more detail.
 
+## Screenshots
+
+The screenshots in `docs/images/` are generated; see [docs/screenshots.md](docs/screenshots.md) to regenerate them.
+
 ## Troubleshooting
 
 SessionPlane launches the agent CLIs already installed on your machine.
