@@ -388,16 +388,24 @@ VSIX into a scratch VS Code with its own home directory, user-data directory and
 daemon, uses cached real Haiku sessions over three demo projects
 (`todo-cli`, `word-stats`, `bakery-site`), captures at 2x, scans visible text for
 the home path, username and key prefix before each shot, and publishes optimized
-PNGs to `docs/images/`. Steps are declared in a `STEPS` array in `capture.mjs`
-(`sidebar`, `chat`, `hero`, `settings`, and `permission` marked `live`).
+PNGs to `docs/images/`. Steps are `sidebar`, `chat`, `hero`, `settings` and the live-only `permission`.
 
-Manifest. Step metadata moves into `docs/data/screenshots.yaml`, one entry per
-shot: `name`, `page` (the doc page that uses it), `live` (needs a real session),
-`harness`, `alt` text, `width` (logical display width), and `sources` (globs of
-UI code that change its appearance). `capture.mjs` keeps the step functions, keyed
-by name, and fails when the manifest and the step functions disagree. The docs
-check fails when a page references an image with no manifest entry, or a manifest
-entry has no page using it.
+Manifest (built on the feature branch, TASK-165.6). `docs/data/screenshots.yaml`
+holds one entry per shot: `name`, `pages` (a list, because most shots appear on
+several pages: `README.md` or a site page id such as `using/chat`), `live` (needs a
+real session), `harness` (`claude-code` or `codex`), `alt` text, `width` (logical
+display width, half the 2x PNG width) and `sources` (globs of UI code that change
+its appearance). `scripts/screenshots/manifest-lib.mjs` validates it with zod.
+`capture.mjs` keeps only the step functions (`STEP_FUNCTIONS`), takes the `live`
+flag and other metadata from the manifest, and refuses to start when the two
+disagree. `pnpm screenshots:check` (`check.mjs`, helpers in
+`manifest-check-lib.mjs`) fails when a page embeds an image with no manifest entry,
+embeds one from a page the entry does not list, or when a listed page has real
+content but no embed. An entry whose listed page is still a placeholder ("This page
+is not written yet.") is reported as pending and passes unless `--strict` is given;
+the page-writing tasks (TASK-165.11 to 165.15 and 165.17) should run it with
+`--strict`. Open: whether `screenshots:check` joins `docs:check` and CI
+(TASK-165.5). Source globs are not checked for matching files.
 
 Naming and location. `docs/images/<name>.png`, flat, with names prefixed by the
 page area (`sidebar-search`, `settings-environment`, `chat-slash`). Existing names
