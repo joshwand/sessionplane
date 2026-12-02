@@ -4,6 +4,7 @@ title: GitHub Copilot as a third agent provider
 status: To Do
 assignee: []
 created_date: '2026-12-01T20:35:38Z'
+updated_date: '2026-12-01T23:11:44Z'
 labels:
   - copilot
   - provider
@@ -31,3 +32,9 @@ SessionPlane hosts Claude and Codex sessions; users with Copilot want the Copilo
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[71b7a38b-08ca-443d-9a21-af33df74cd6c] Per user: Copilot work accumulates on long-running branch task-160-integration (worktree .claude/worktrees/task-160-integration), merged to main only when all subtasks are complete. Subtask branches start from its tip and merge back into it after review. TASK-160.3 merged into it as ec68222; full suite green there (daemon 1365 pass, 5 skipped). Policy recorded in the design, section 10.
+<!-- SECTION:NOTES:END -->

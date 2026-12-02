@@ -11,6 +11,7 @@ const tool = ['tool-a', 'tool-b', 'tool-c'];
 function record(type: string, content: unknown, extra: Record<string, unknown> = {}) { return JSON.stringify({ type, message: { role: type === 'assistant' ? 'assistant' : 'user', content }, ...extra }); }
 function spawn(id: string, background = false) { return record('assistant', [{ type: 'tool_use', id, name: 'Agent', input: { description: `work ${id}`, ...(background ? { run_in_background: true } : {}) } }]); }
 function result(id: string, agent: string) { return record('user', [{ type: 'tool_result', tool_use_id: id, content: `agentId: ${agent}` }]); }
+function asyncResult(id: string, agent: string) { return record('user', [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${agent}` }] }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agent, description: `work ${id}`, outputFile: `/tmp/${agent}.output`, canReadOutputFile: true, canContinueAgent: true } }); }
 function fixture() { const dir = mkdtempSync(join(tmpdir(), 'sessionplane-claude-discovery-')); const transcript = join(dir, `${root}.jsonl`); const sub = join(dir, root, 'subagents'); mkdirSync(sub, { recursive: true }); writeFileSync(transcript, [spawn(tool[0]), result(tool[0], ids[0])].join('\n') + '\n'); writeFileSync(join(sub, `agent-${ids[0]}.jsonl`), [spawn(tool[1], true), result(tool[1], ids[1])].join('\n') + '\n'); writeFileSync(join(sub, `agent-${ids[1]}.jsonl`), [spawn(tool[2]), result(tool[2], ids[2])].join('\n') + '\n'); writeFileSync(join(sub, `agent-${ids[2]}.jsonl`), '{}\n'); writeFileSync(join(sub, `agent-${ids[0]}.meta.json`), JSON.stringify({ toolUseId: tool[0], description: 'A', model: 'sonnet' })); writeFileSync(join(sub, `agent-${ids[1]}.meta.json`), JSON.stringify({ toolUseId: tool[1], description: 'B', spawnDepth: 2 })); return { dir, transcript, sub }; }
 
 describe('discoverClaudeTasks', () => {
@@ -20,4 +21,21 @@ describe('discoverClaudeTasks', () => {
   it('does not attach a result in one source to the same tool id in another', async () => { const fx = fixture(); writeFileSync(fx.transcript, [spawn(tool[0]), result(tool[0], ids[0]), result(tool[1], ids[1])].join('\n') + '\n'); writeFileSync(join(fx.sub, `agent-${ids[0]}.jsonl`), spawn(tool[1]) + '\n'); writeFileSync(join(fx.sub, `agent-${ids[1]}.meta.json`), '{}'); const found = await discoverClaudeTasks(root, fx.transcript); expect(found.observations[1]!.parent).toBeUndefined(); expect(found.discoveryComplete).toBe(false); });
   it('keeps discovery bounded on an oversized unterminated source', async () => { const fx = fixture(); writeFileSync(fx.transcript, 'x'.repeat(1024 * 1024)); const found = await discoverClaudeTasks(root, fx.transcript, { totalBytes: 2, perTranscriptBytes: 2 }); expect(found.discoveryComplete).toBe(false); expect(found.observations.map((o) => o.summary.taskId)).toEqual(ids); });
   it('reports incomplete coverage when the subagent store is unreadable', async () => { const dir = mkdtempSync(join(tmpdir(), 'sessionplane-claude-discovery-')); const transcript = join(dir, `${root}.jsonl`); writeFileSync(transcript, record('user', 'plain') + '\n'); const badStore = join(dir, root, 'subagents'); mkdirSync(join(dir, root), { recursive: true }); writeFileSync(badStore, 'not a directory'); await expect(discoverClaudeTasks(root, transcript)).resolves.toEqual({ observations: [], discoveryComplete: false }); });
+  it.each([
+    ['flag only', true, false, 'background', 'non-blocking'],
+    ['async result only', false, true, 'background', 'non-blocking'],
+    ['flag and async result', true, true, 'background', 'non-blocking'],
+    ['neither', false, false, 'unknown', 'unknown'],
+  ] as const)('classifies lifetime for %s', async (_name, flag, asyncLaunch, lifetime, relation) => {
+    const fx = fixture();
+    writeFileSync(fx.transcript, [spawn(tool[0], flag), asyncLaunch ? asyncResult(tool[0], ids[0]) : result(tool[0], ids[0])].join('\n') + '\n');
+    const found = await discoverClaudeTasks(root, fx.transcript);
+    expect(found.observations[0]!.lifetime).toBe(lifetime);
+    expect(found.observations[0]!.relationToOwnerTurn).toBe(relation);
+  });
+  it('ignores async-looking text without structured toolUseResult evidence', async () => {
+    const fx = fixture();
+    writeFileSync(fx.transcript, [spawn(tool[0]), record('user', [{ type: 'tool_result', tool_use_id: tool[0], content: `Async agent launched successfully.\nagentId: ${ids[0]}` }])].join('\n') + '\n');
+    expect((await discoverClaudeTasks(root, fx.transcript)).observations[0]!.lifetime).toBe('unknown');
+  });
 });
