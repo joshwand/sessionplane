@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-02T04:19:25Z'
+updated_date: '2026-12-02T06:04:27Z'
 labels: []
 dependencies:
   - TASK-165.1
@@ -34,3 +35,15 @@ docs/providers.md lists providers by hand and describes quota fallback as workin
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 - [ ] #3 Review systemArchitecture.md and affected basic truths and designs against the delivered work; update them or record why no update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-02T06:04:27Z
+
+---
+
+[cc184a4e-2c74-44f6-9a4f-741219b0e37c] docs/providers.md no longer exists on feature/task-165-docs-site: TASK-165.4 split it across site/src/content/docs/authentication/ and dropped its Fallback section. Start this task from the feature branch; the provider table now lives in authentication/provider-profiles.md, and acceptance criterion 2 now applies to that page and to README line 38, which still mentions fallback on quota errors.
+
+---
+<!-- COMMENTS:END -->
