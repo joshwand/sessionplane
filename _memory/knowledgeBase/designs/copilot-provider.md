@@ -26,9 +26,9 @@ hidden or explain why they are absent.
    installed `copilot` CLI is rejected (version skew with the pinned SDK, and no
    control over what the user has installed).
 2. **Session store.** The shared default `~/.copilot` store, so Copilot CLI and VS
-   Code sessions are listed. Detecting another live driver of a session is an
-   approval gate before the catalog and history subtasks start (section 4, subtask
-   10).
+   Code sessions are listed. A session driven by another process is badged, opens
+   read-only, and resume or send asks for confirmation instead of being refused
+   (section 4; approved after the subtask 10 investigation).
 3. **Built-in GitHub MCP server.** On by default, controlled by
    `sessionplane.copilot.githubMcpServer` (default true). When false, the runner
    passes the server name in `disabledMcpServers` [T, session config, exact names].
@@ -222,15 +222,31 @@ catalog slice. Consequences:
   `sessionId`, times, `summary`, `context` (cwd, git) and `clientName`.
 - Entries with `isRemote: true` are excluded from listing; SessionPlane cannot drive
   them.
-- Two runtimes can resume one persisted session with no live coupling [V], so two
-  drivers could write one `events.jsonl`. The one-live-driver rule refuses or warns
-  on `sessions.resume` while another process is active. No lock signal is known.
-  **Approval gate:** before the catalog and history subtasks start, an investigation
-  looks for lock or pid files in the session directory, a live flag from
-  `getSessionMetadata`, and the runtime's session RPCs. If a signal exists, it
-  drives refuse-or-warn. If none exists, resume warns every time the session's
-  `clientName` or `lastClientName` is not SessionPlane's; no mtime heuristic is
-  used.
+- **Live drivers** (approved outcome of subtask 10; evidence in
+  `spikes/copilot-sdk/live-driver/FINDINGS.md`). A runtime holding a session keeps
+  `session-state/<id>/inuse.<pid>.lock` and an open `inuse.<pid>.hold`, from creation
+  until a clean close; a crashed runtime leaves both behind [V]. The live signal is
+  `client.rpc.sessions.checkInUse({ sessionIds })` (experimental): it reports sessions
+  held by another live process, excludes the caller's own, ignores stale files from a
+  crashed runtime, and accepts many ids per call [V]. It cannot see a second driver
+  until that driver's first write, does not name the holder, and needs a running
+  runtime. `workspace.yaml`, `clientName`/`lastClientName`, mtimes,
+  `.workspace-fork.lock`, `.session-operation-locks/*` and `ide/*.lock` are not live
+  signals. Policy:
+  - the catalog calls `checkInUse` for listed ids and badges "in use by another
+    process" without hiding the session; an error or missing method means unknown and
+    shows no badge;
+  - opening such a session read-only is allowed;
+  - before `sessions.resume` or a send, the daemon re-checks that id; if in use, the
+    user confirms that sending from SessionPlane interleaves with the other driver.
+    It warns rather than refuses, because the check can be stale in both directions,
+    the runtime does not refuse, and a stalled CLI must stay recoverable;
+  - the tab re-checks when it regains focus.
+- Two runtimes can resume and send to one session at the same time [V]. Both append to
+  one `events.jsonl` without corrupting lines, but turns interleave, the `parentId`
+  chain forks (each runtime keeps its own tail), and each process appends its own
+  `session.shutdown`. The feed reader must not assume a linear chain and must tolerate
+  several shutdowns and a late `session.resume`.
 - A private store (`<daemon state>/copilot`) is the fallback setting if sharing
   proves unsafe; it hides CLI and VS Code sessions.
 
@@ -427,9 +443,11 @@ Other risks:
 - **Package rename** to `@microsoft/copilot-sdk`: pin versions, isolate the import.
   VS Code's own Copilot already runs its runtime from
   `@microsoft/copilot-sdk-darwin-arm64`, so the rename is under way.
-- **Concurrent writers** in the shared store with no known lock. Subtask 10 is an
-  approval gate; it finds what the CLI writes while active (`workspace.yaml`, lock
-  files, the runtime's `sessions.open`).
+- **Concurrent writers** in the shared store. Handled by the approved live-driver
+  policy (section 4). Unverified: a real CLI- or VS Code-driven session creating the
+  same `inuse` files (inferred from the shared runtime), whether liveness is a pid
+  probe or the held file handle (pid reuse after a crash), the raw `alreadyInUse` flag
+  on `sessions.open`, and whether one driver sees the other's concurrent turns.
 - **Storage-format coupling.** The read-only `events.jsonl` reader depends on an
   undocumented format. Parse with the SDK's generated types, ignore unknown types,
   check `cliVersion`.
@@ -466,7 +484,7 @@ advertises `capabilities.copilotProvider` only when on.
 | 10 | Live-driver investigation (approval gate) | 1 | spike under `spikes/copilot-sdk/` only, findings in this design | Documents what the CLI writes while a session is active (lock or pid files, `getSessionMetadata` and RPC fields); states whether a live signal exists; proposes refuse or warn; the user approves before subtasks 11 to 13 start. |
 | 11 | Catalog | 4, 10 | new `copilot-catalog.ts`, `sessions.ts`, `read-state.ts`, `server.ts` list wiring | CLI- and SDK-created sessions appear with cwd grouping and titles; `isRemote` sessions are excluded; signed-out or missing runtime is distinct from an empty catalog; unread and live titles work. |
 | 12 | JSONL feed and paging | 4, 11 | `copilot-feed.ts` jsonl reader and paging | Opening an unattached session leaves its directory byte-identical; history pages with an event-index cursor; status of an unattached session derives from persisted events as in section 4; unknown event types are tolerated. |
-| 13 | Resume | 11, 12 | `runners/copilot.ts`, `server.ts` resume | `sessions.resume` reattaches with the same model and continues; resume applies the gate's outcome (refuse, or warn when `clientName` is not SessionPlane's); the `session.resume` event does not break the feed. |
+| 13 | Resume | 11, 12 | `runners/copilot.ts`, `server.ts` resume | `sessions.resume` reattaches with the same model and continues; resume and send re-check `sessions.checkInUse` and ask for confirmation when another process holds the session (section 4); the `session.resume` event does not break the feed. |
 | 14 | Lifecycle and recoverable errors | 3, 13 | `runners/copilot.ts`, `idle-release.ts` wiring, `server.ts` detach paths, shutdown | `session.error` keeps the runner attached and the next send clears it; a runtime crash detaches and sends `user-not-available` for parked permissions; IdleRelease stops after the grace period and the next send resumes; shutdown leaves no runtime processes. |
 | 15 | Commands, attachments, search | 13 | `commands.ts`, `server.ts` attachment guards, new `copilot-search.ts`, webview composer gating | `/compact` and `/rename` work on attached idle sessions; images arrive as blobs and file attachments behave as verified or stay hidden; search hits jump to the matching item. |
 | 16 | Acceptance and docs | all | `docs/copilot-acceptance.md`, this design, `_memory/basicTruths/systemArchitecture.md` | A manual Extension Host checklist passes against a real account; the parity table matches what shipped; basic truths describe the Copilot runner, pool, feed and status; the flag default is decided. |
