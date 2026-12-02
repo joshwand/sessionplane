@@ -15,6 +15,13 @@ Only memory and design tasks may take place in the main checkout. All implementa
 
 All implementation tasks should be delegated to subagents (see Delegating Work below)
 
+A parent task with many subtasks gets a long-lived feature branch, named
+`feature/task-<id>-<slug>` (for example `feature/task-165-docs-site`), cut from `main`.
+Subtask worktree branches start from that feature branch and merge back into it after
+review. The feature branch merges into `main` only when the user approves, normally once
+the parent task is complete. Memory and design edits still go to `main` in the main
+checkout; mark anything that describes work existing only on the feature branch as such.
+
 
 ## Subagent model assignment
 
@@ -233,6 +240,25 @@ assignee is the failure mode this rule exists to prevent.
 
 On finish, the final summary carries the session id too, so the task history
 points back at the conversation that produced the work.
+
+### Verification evidence
+
+Before asking the user to approve a merge or close a task, write the verification
+evidence into the task file itself (with `--append-notes`), not into a separate file.
+The user reads it to compare what was built against the acceptance criteria and against
+the intent behind them, so write it for a human reviewer with the least cognitive load:
+
+- Open with the intent in one sentence and a verdict: which criteria are met, which are
+  not.
+- Give each acceptance criterion its own heading: the criterion, a table of the
+  scenarios tried, what actually happened (real output and exit codes), and the result.
+- Show the artifact where one exists: a screenshot for anything visual (image files go
+  in `docs/verify-evidence/TASK-<id>/` and are linked from the note), a diff for
+  generated text, real command output.
+- List deviations from the design, claims checked only by reading code, and open
+  decisions separately.
+
+Link the user to the task file when reporting.
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.50.1 -->
