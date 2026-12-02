@@ -1,0 +1,48 @@
+---
+id: TASK-164
+title: >-
+  Plan user-facing documentation: content outline, tooling, hosting and
+  maintenance
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-12-02T03:49:03Z'
+updated_date: '2026-12-02T03:49:13Z'
+labels: []
+dependencies: []
+ordinal: 326152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+The README now carries only a hero screenshot, and users need real documentation: installs, authentication scenarios, per-harness pages (auth options, config, limitations), a full harness feature-support matrix, the settings screen, and troubleshooting. Docs will live in GitHub and/or on a future website. The user wants a comparison of doc tooling (GitHub wiki, Sphinx, MkDocs, Docusaurus, Zensical, Starlight and similar) for user-facing docs, and of hosting (GitHub Pages versus a self-hosted Dokploy server building a static site from a git repo), plus a plan for generating and maintaining the docs, including screenshots from the scripts/screenshots pipeline.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A design in _memory/knowledgeBase/designs/ compares documentation tools against criteria for this project and recommends one with reasons
+- [ ] #2 The design compares GitHub Pages and the Dokploy server for hosting and recommends one
+- [ ] #3 The design gives a page-level outline covering at least installs, authentication scenarios, per-harness pages, a full feature-support matrix, the settings screen and troubleshooting
+- [ ] #4 The design describes how docs and their screenshots are generated, kept in sync with the code, and reviewed
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-02T03:49:13Z
+
+---
+
+executor: claude
+session: bd367283-2052-4d8e-860e-cea2082be935
+starting: two Opus planning agents in parallel: tooling and hosting comparison; content outline and generation/maintenance plan
+
+---
+<!-- COMMENTS:END -->
