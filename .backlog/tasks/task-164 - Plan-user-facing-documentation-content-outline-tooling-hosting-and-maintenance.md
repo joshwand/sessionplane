@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-02T03:49:03Z'
-updated_date: '2026-12-02T03:49:13Z'
+updated_date: '2026-12-02T03:54:18Z'
 labels: []
 dependencies: []
 ordinal: 326152
@@ -32,6 +32,12 @@ The README now carries only a hero screenshot, and users need real documentation
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[bd367283-2052-4d8e-860e-cea2082be935] Two Opus planning agents wrote _memory/knowledgeBase/designs/user-documentation-tooling.md (recommends Astro Starlight on GitHub Pages via Actions; Material for MkDocs in maintenance mode, Zensical beta; Dokploy previews discouraged for public repos) and user-documentation.md (site map with sources of truth and screenshots per page, generated matrix/commands/settings/provider tables with --check drift mode, screenshot manifest of about 30 steps, maintenance rules, 18-step phased plan). Found: docs/providers.md overstates quota fallback (TASK-31 open); harness capabilities are not defined in one place in code. Awaiting user answers to the open questions in both designs.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
