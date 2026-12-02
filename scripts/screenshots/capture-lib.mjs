@@ -12,6 +12,9 @@ export const ACTIVITY_TAB_SELECTOR = `.activitybar .action-label[aria-label^="${
 // no Library/Keychains, so without it Electron safeStorage pops a "Keychain Not Found" dialog.
 // Creating a keychain instead would add it to the user's keychain search list.
 export const MOCK_KEYCHAIN_FLAG = '--use-mock-keychain';
+// Renders at 2x so shots stay sharp on Retina screens; the window keeps its logical WINDOW_SIZE.
+export const DEVICE_SCALE_FACTOR = 2;
+export const SCALE_FLAG = `--force-device-scale-factor=${DEVICE_SCALE_FACTOR}`;
 export const WINDOW_SIZE = { width: 1440, height: 900 };
 export const SIDEBAR_SELECTOR = '#workbench\\.parts\\.sidebar';
 export const LAUNCH_TIMEOUT_MS = 60_000;
@@ -38,7 +41,6 @@ export const DAEMON_COMMAND_MARKER = 'daemon';
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 export const API_KEY_PREFIX = 'sk-ant';
 // Project the new-session picker is answered with; its live session files are removed after the run.
-export const LIVE_PROJECT_NAME = 'todo-cli';
 // Claude Code caches third-party plugin marketplace metadata under .claude/plugins (repository URLs
 // containing the substring of a username). It holds no user data and is deleted after the live run.
 export const LIVE_SCAN_SKIP_DIRS = ['node_modules', '.git', 'plugins'];
@@ -90,7 +92,7 @@ export function launchArgs(layout, workspaceDir) {
   return [
     ...isolationArgs(layout),
     '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-    '--disable-updates', '--new-window', MOCK_KEYCHAIN_FLAG,
+    '--disable-updates', '--new-window', MOCK_KEYCHAIN_FLAG, SCALE_FLAG,
     workspaceDir,
   ];
 }
@@ -136,11 +138,13 @@ export function selectSteps(steps, only) {
   return steps.filter((s) => only.includes(s.name));
 }
 
-/** Parses `--only a,b` / `--only=a,b`, `--skip-build` and `--live` from argv. */
+/** Parses `--only a,b` / `--only=a,b`, `--skip-build` and `--live` from argv, ignoring a bare `--`. */
 export function parseCaptureArgs(argv) {
   const out = { only: [], skipBuild: false, live: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    // pnpm forwards the `--` separator from `pnpm <script> -- <args>`.
+    if (a === '--') continue;
     if (a === '--skip-build') out.skipBuild = true;
     else if (a === '--live') out.live = true;
     else if (a === '--only') out.only = (argv[++i] ?? '').split(',').filter(Boolean);
@@ -179,4 +183,21 @@ export function liveSettings(permissionMode) {
 export function newPaths(before, after) {
   const known = new Set(before);
   return after.filter((p) => !known.has(p));
+}
+
+export const WORKBENCH_SELECTOR = '.monaco-workbench';
+
+/** The patterns the rendered page text must never contain, labelled so a hit can be reported without echoing a key. */
+export function pageTextPatterns(homeDir, username, keyPrefix) {
+  return [
+    { label: 'home path', needle: homeDir },
+    { label: 'username', needle: username },
+    { label: 'API key prefix', needle: keyPrefix },
+  ].filter((p) => p.needle);
+}
+
+/** Labels of the patterns found in any of the texts (workbench and webview frames). */
+export function findPageTextHits(texts, patterns) {
+  const joined = texts.join('\n');
+  return patterns.filter((p) => joined.includes(p.needle)).map((p) => p.label);
 }

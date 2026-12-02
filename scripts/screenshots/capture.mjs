@@ -12,14 +12,15 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 import { SCRATCH_ROOT, PROJECTS } from './demo-projects.mjs';
 import { scanTree } from './demo-sessions-lib.mjs';
+import { optimizePng, describeSizes } from './optimize.mjs';
 import {
   CODE_APP, CODE_CLI_REL, CODE_BINARY_REL, ACTIVITY_TAB_SELECTOR, WINDOW_SIZE, SIDEBAR_SELECTOR,
   LAUNCH_TIMEOUT_MS, SIDEBAR_TIMEOUT_MS, SETTLE_MS, DAEMON_STATE_DIR, DAEMON_FILE,
   SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS, EDITOR_SELECTOR, DIFF_CARD_SELECTOR, CHAT_SESSION_TITLE, COMMAND_PALETTE_KEY,
   SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
   API_KEY_ENV, NEW_SESSION_COMMAND_TITLE, PERMISSION_MODE_ASKING, LIVE_STEP_TIMEOUT_MS, COMPOSER_SELECTOR, BLOCKING_BAR_SELECTOR,
-  PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
-  liveSettings, newPaths, planSteps,
+  PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
+  liveSettings, newPaths, planSteps, WORKBENCH_SELECTOR, pageTextPatterns, findPageTextHits,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
 
@@ -30,6 +31,7 @@ const SNIPPET_CHARS = 60;
 const POLL_MS = 500;
 const CLOSE_TIMEOUT_MS = 15_000;
 const DAEMON_EXIT_WAIT_MS = 5_000;
+const DOCS_IMAGES_DIR = path.join(REPO_ROOT, 'docs', 'images');
 const WORKSPACE_PROJECT = PROJECTS[0].name;
 
 const args = parseCaptureArgs(process.argv.slice(2));
@@ -171,29 +173,60 @@ async function waitForFrame(page, probe, timeoutMs) {
   throw new Error('No frame matched before the timeout');
 }
 
+// Visible text of the workbench and every webview frame, scanned before a shot is written.
+async function assertPageTextClean(page, stepName) {
+  const texts = [await page.locator(WORKBENCH_SELECTOR).first().innerText()];
+  for (const frame of page.frames()) {
+    try { texts.push(await frame.evaluate(() => document.body?.innerText ?? '')); } catch { /* detached frame */ }
+  }
+  const patterns = pageTextPatterns(os.homedir(), os.userInfo().username, API_KEY_PREFIX);
+  const hits = findPageTextHits(texts, patterns);
+  if (hits.length) throw new Error(`Page text privacy check failed in step ${stepName}: found ${hits.join(', ')}; shot not written`);
+}
+
+async function saveShot(page, locator, step, file) {
+  await assertPageTextClean(page, step);
+  await locator.screenshot({ path: file });
+}
+
+// Opens the word-stats session, expands its first diff, scrolls to the top and clears toasts.
+async function openChatWithDiff(page, sidebarFrame) {
+  await sidebarFrame.getByText(CHAT_SESSION_TITLE).click();
+  const frame = await waitForFrame(page, (f) => f.locator(DIFF_CARD_SELECTOR).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
+  const card = frame.locator(DIFF_CARD_SELECTOR).first();
+  if (!(await card.evaluate((el) => el.open))) await card.locator('summary .edit-path').click();
+  await frame.locator(`${DIFF_CARD_SELECTOR}[open] .diff`).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  await frame.evaluate(() => {
+    for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
+  });
+  await clearNotifications(page);
+  await sleep(SETTLE_MS);
+}
+
 // Each step takes ctx = {page, layout, sidebarFrame} and writes its own shot named after the step.
 const STEPS = [
   {
     name: 'sidebar',
     async run({ page, layout, sidebarFrame }) {
       await sleep(SETTLE_MS);
-      await page.locator(SIDEBAR_SELECTOR).screenshot({ path: shotPath(layout, 'sidebar') });
+      await saveShot(page, page.locator(SIDEBAR_SELECTOR), 'sidebar', shotPath(layout, 'sidebar'));
       console.log(`Sidebar frame text:\n${(await sidebarFrame.evaluate(() => document.body.innerText)).slice(0, 600)}`);
     },
   },
   {
     name: 'chat',
     async run({ page, layout, sidebarFrame }) {
-      await sidebarFrame.getByText(CHAT_SESSION_TITLE).click();
-      const frame = await waitForFrame(page, (f) => f.locator(DIFF_CARD_SELECTOR).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
-      await frame.locator(DIFF_CARD_SELECTOR).first().locator('summary .edit-path').click();
-      await frame.locator(`${DIFF_CARD_SELECTOR}[open] .diff`).first().waitFor({ timeout: STEP_TIMEOUT_MS });
-      await frame.evaluate(() => {
-        for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
-      });
-      await clearNotifications(page);
-      await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'chat') });
+      await openChatWithDiff(page, sidebarFrame);
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'chat', shotPath(layout, 'chat'));
+    },
+  },
+  {
+    // The whole window: sidebar plus the word-stats chat with its diff expanded.
+    name: 'hero',
+    async run({ page, layout, sidebarFrame }) {
+      await openChatWithDiff(page, sidebarFrame);
+      await assertPageTextClean(page, 'hero');
+      await page.screenshot({ path: shotPath(layout, 'hero') });
     },
   },
   {
@@ -203,7 +236,7 @@ const STEPS = [
       await waitForFrame(page, (f) => f.getByText(SETTINGS_MARKER_TEXT).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
       await clearNotifications(page);
       await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: shotPath(layout, 'settings') });
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'settings', shotPath(layout, 'settings'));
     },
   },
   {
@@ -214,7 +247,7 @@ const STEPS = [
       await waitForVisible(frame, BLOCKING_BAR_SELECTOR);
       await clearNotifications(page);
       await sleep(SETTLE_MS);
-      await page.locator(EDITOR_SELECTOR).screenshot({ path: stepShotPath(this) });
+      await saveShot(page, page.locator(EDITOR_SELECTOR), 'permission', stepShotPath(this));
       await frame.locator(PERMISSION_DENY_SELECTOR).first().click();
       await frame.locator(BLOCKING_BAR_SELECTOR).first().waitFor({ state: 'detached', timeout: STEP_TIMEOUT_MS });
       await sleep(SETTLE_MS * 3);
@@ -243,10 +276,7 @@ function stepShotPath(step) {
 async function startLiveSession(page, prompt) {
   await runCommand(page, CLOSE_ALL_EDITORS_COMMAND_TITLE);
   await runCommand(page, NEW_SESSION_COMMAND_TITLE);
-  await page.keyboard.type(LIVE_PROJECT_NAME);
-  await sleep(POLL_MS * 2);
-  await page.keyboard.press('Enter');
-  // Then "Where should this session work?" (first entry: main checkout) and the agent picker (first: Claude Code).
+  // The workspace has one folder, so the project picker is skipped: "Where should this session work?" (first entry: main checkout) and the agent picker (first: Claude Code).
   for (let i = 0; i < FOLLOW_UP_PICKER_COUNT; i++) {
     await sleep(POLL_MS * 2);
     await page.keyboard.press('Enter');
@@ -290,6 +320,17 @@ function finishLive(before, ranSteps) {
   fs.rmSync(layout.pendingDir, { recursive: true, force: true });
 }
 
+// Writes an optimized copy of every step's shot (including live steps skipped this run) to docs/images.
+async function publishShots() {
+  console.log(`Publishing optimized shots to ${DOCS_IMAGES_DIR}`);
+  for (const step of STEPS) {
+    const src = shotPath(layout, step.name);
+    if (!fs.existsSync(src)) { console.log(`No ${step.name} shot to publish (run it with --live)`); continue; }
+    const { before, after } = await optimizePng(src, path.join(DOCS_IMAGES_DIR, `${step.name}.png`));
+    console.log(describeSizes(step.name, before, after));
+  }
+}
+
 async function main() {
   removeProfileDirs();
   ensureSessions();
@@ -313,7 +354,9 @@ async function main() {
   let plan;
   try {
     const page = await app.firstWindow();
-    await page.setViewportSize(WINDOW_SIZE);
+    // Resizing the BrowserWindow keeps the 2x device scale; page.setViewportSize would reset it to 1x.
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(size.width, size.height), WINDOW_SIZE);
+    console.log(`devicePixelRatio ${await page.evaluate(() => window.devicePixelRatio)}, viewport ${JSON.stringify(await page.evaluate(() => [innerWidth, innerHeight]))}`);
     const tab = page.locator(ACTIVITY_TAB_SELECTOR);
     await tab.waitFor({ timeout: LAUNCH_TIMEOUT_MS });
     const selected = await tab.evaluate((el) => el.closest('.action-item')?.classList.contains('checked'));
@@ -358,6 +401,8 @@ async function main() {
       try { finishLive(liveBefore, plan?.run.filter((s) => s.live) ?? []); } catch (err) { console.error(err.message); process.exitCode = 1; }
     }
   }
+  if (process.exitCode) throw new Error('Not publishing: the live privacy check failed');
+  await publishShots();
   const realPidAfter = readPid(realDaemonFile);
   console.log(`Real daemon pid before/after: ${realPidBefore} / ${realPidAfter} (${realPidBefore === realPidAfter ? 'untouched' : 'CHANGED'})`);
 }

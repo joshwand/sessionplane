@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  captureLayout, installArgs, liveSettings, newPaths, planSteps, isDaemonCommand, launchArgs, launchEnv, parseCaptureArgs, parseDaemonRecord, sashDragTarget, selectSteps, shotPath, showsAllProjects,
+  pageTextPatterns, findPageTextHits, captureLayout, installArgs, liveSettings, newPaths, planSteps, isDaemonCommand, launchArgs, launchEnv, parseCaptureArgs, parseDaemonRecord, sashDragTarget, selectSteps, shotPath, showsAllProjects,
 } from './capture-lib.mjs';
 
 const layout = captureLayout('/tmp/x');
@@ -17,6 +17,7 @@ describe('capture-lib', () => {
     expect(args).toContain('--user-data-dir=/tmp/x/user-data');
     expect(args).toContain('--new-window');
     expect(args).toContain('--use-mock-keychain');
+    expect(args).toContain('--force-device-scale-factor=2');
     expect(args.at(-1)).toBe('/tmp/x/projects/p');
   });
 
@@ -69,6 +70,7 @@ describe('capture-lib', () => {
   it('parses --live and defaults it to off', () => {
     expect(parseCaptureArgs([]).live).toBe(false);
     expect(parseCaptureArgs(['--live', '--only', 'permission', '--skip-build'])).toEqual({ only: ['permission'], skipBuild: true, live: true });
+    expect(parseCaptureArgs(['--live', '--', '--only', 'permission'])).toEqual({ only: ['permission'], skipBuild: false, live: true });
   });
 
   it('skips live steps unless --live is given', () => {
@@ -89,5 +91,21 @@ describe('capture-lib', () => {
     expect(liveSettings('default')).toEqual({ 'sessionplane.claude.defaultModel': 'haiku', 'sessionplane.defaultPermissionMode': 'default' });
     expect(newPaths(['a', 'b'], ['a', 'b', 'c'])).toEqual(['c']);
     expect(layout.pendingDir).toBe('/tmp/x/out/.pending');
+  });
+});
+
+describe('page text privacy scan', () => {
+  const patterns = pageTextPatterns('/Users/alice', 'alice', 'sk-ant');
+
+  it('passes clean text', () => {
+    expect(findPageTextHits(['Sessions', 'todo-cli'], patterns)).toEqual([]);
+  });
+
+  it('reports labels, never the matched text, across frames', () => {
+    expect(findPageTextHits(['ok', 'cwd /Users/alice/x', 'key sk-ant-123'], patterns)).toEqual(['home path', 'username', 'API key prefix']);
+  });
+
+  it('ignores empty needles', () => {
+    expect(pageTextPatterns('', 'alice', '')).toHaveLength(1);
   });
 });
