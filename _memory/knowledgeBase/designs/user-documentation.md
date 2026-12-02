@@ -35,13 +35,15 @@ screenshot and short sections. It keeps: tagline, hero image, "When to use",
 the short feature list, the summary harness table (generated, see section 3),
 status and requirements, the three-step install, quick start, short privacy
 statement, "Where this is going", license and links. It hands off to the docs:
-provider and gateway setup (today `docs/providers.md`), the full feature matrix,
+provider and gateway setup (the authentication pages, which absorbed the former
+`docs/providers.md`), the full feature matrix,
 settings, troubleshooting (today a section of `CONTRIBUTING.md`), and data
 locations (today part of `SECURITY.md`).
 
 Material outside user docs: `CONTRIBUTING.md` (build, test, release),
-`docs/codex-acceptance.md` (maintainer acceptance checklist) and
-`docs/screenshots.md` (pipeline instructions) stay contributor-facing. The docs
+`contributing/codex-acceptance.md` (maintainer acceptance checklist) and
+`contributing/screenshots.md` (pipeline instructions) stay contributor-facing and
+outside the site build. The docs
 site links to `CONTRIBUTING.md` and `SECURITY.md` rather than copying them;
 `SECURITY.md` keeps the reporting policy and the threat model, and the data
 locations page summarizes the file list and links back.
@@ -84,7 +86,7 @@ CLI's own sign-in; use an API key with a shipped profile; use a company gateway;
 go through an HTTP proxy; pass extra secrets. Explains that the profile is bound
 at session creation and recorded per session, and that environment changes apply
 when a runner starts or resumes.
-Source: `docs/providers.md`, `session-profile-selection.md`. Shots: none.
+Source: `session-profile-selection.md`. Shots: none.
 
 **CLI sign-in** (v1). The default: sessions use whatever `claude` or `codex` is
 signed in as. How to tell it is in use (the CLI-auth row in the new-session
@@ -102,7 +104,7 @@ a primary profile per harness in Settings or JSON, workspace overrides, hiding a
 profile on this machine.
 Source: `packages/protocol/src/provider-presets.ts` (`PROVIDER_PRESETS`),
 `packages/protocol/src/providers.ts` (credential variable defaults),
-`docs/providers.md`, `packages/extension/src/settings-service.ts`.
+`packages/extension/src/settings-service.ts`.
 Shots: `settings-providers`, `settings-profile-edit`.
 
 **Custom gateways and company proxies** (v1). Defining a custom profile in the
@@ -116,22 +118,21 @@ recipes: `HTTPS_PROXY` through `sessionplane.env`, proxy tokens through
 handles, to be verified against each harness before publishing), and the
 requirement that variables be visible to the process that starts the daemon.
 Source: `packages/protocol/src/providers.ts`, `model-catalog-discovery.md`,
-`model-picker.md`, `docs/providers.md` (Custom profiles).
+`model-picker.md`.
 Shots: `settings-profile-advanced`.
 
 **Environment variables and secrets** (v1). `sessionplane.env` and
 `sessionplane.envSecrets`, the Set/Clear Environment Secret commands, profile-level
 `env`/`envSecrets`, the precedence order (ambient, cwd-scoped settings, profile,
 derived profile variables), folder-scope rules, and launch failures for bad
-references. Source: `docs/providers.md` (Session and profile environment),
+references. Source:
 `custom-settings-window.md` (Environment). Shots: `settings-environment`.
 
-**Fallback on quota errors** (later, or v1 with a limitation notice). What a
+**Fallback on quota errors** (held: no page exists until TASK-31 closes, per decision 6; the former `docs/providers.md` Fallback section was dropped when its other sections moved into the authentication pages). What a
 fallback chain is and how model equivalence works. The page must state the current
 gap: the daemon does not yet apply the configured chain on create or resume
-(`systemArchitecture.md`, TASK-31). `docs/providers.md` currently describes
-fallback without that limitation and needs correcting when it is migrated.
-Source: `docs/providers.md` (Fallback behaviour), `session-profile-selection.md`.
+(`systemArchitecture.md`, TASK-31).
+Source: `session-profile-selection.md`.
 Shots: `settings-fallback`.
 
 ### Harnesses
@@ -143,7 +144,7 @@ summary omits: model switching, permission-mode switching, provider profiles,
 worktrees, transcript search, PDF and text attachments, cost display (token counts
 only for Codex), compaction and rename, background work, file-history diffs,
 settings-tier inspector.
-Source: `docs/data/harness-features.yaml` (proposed), cross-checked against
+Source: `docs/data/harness-features.yaml`, cross-checked against
 `codex-parity.md` (Capability boundaries), `codex-compact-command.md`,
 `codex-rename-command.md`, and the provider checks in
 `packages/webview/src/App.tsx`, `ComposerToolbar.tsx`,
@@ -277,6 +278,30 @@ it on Windows?".
 **Roadmap** (later). Mirrors README "Where this is going"; web and phone clients
 get their own section when they exist (section 5).
 
+### Site file layout
+
+Built on the `feature/task-165-docs-site` branch (TASK-165.4); not on `main` until that branch merges.
+
+- `site/` is the Astro Starlight package `@sessionplane/site`, a pnpm workspace
+  member sharing the root lockfile. It has `docs:dev`, `docs:build` and
+  `docs:preview` scripts and no `build` or `test` script, so `pnpm -r build` and
+  `pnpm -r test` skip it. Build with `pnpm --dir site docs:build`; output goes to
+  `site/dist` (gitignored).
+- `site/astro.config.mjs` sets `site: 'https://sessionplane.sh'` and
+  `base: '/docs'` and declares the sidebar, one group per site-map section above.
+- Pages are Markdown in `site/src/content/docs/`, one file per site-map page, in
+  folders `authentication/`, `harnesses/`, `using/`, `reference/` and `help/`
+  (Start pages sit at the top level). Unwritten pages carry their title, a
+  one-line description and "This page is not written yet."
+- Images stay in `docs/images/`. `site/public/images` is a symlink to it, so pages
+  embed `/docs/images/<name>.png` and the README path is unchanged.
+- Data files stay in `docs/data/`; generators write into site pages between marker
+  comments. The provider table (TASK-165.3) targets
+  `site/src/content/docs/authentication/provider-profiles.md`.
+- Contributor-only documents live in `contributing/`, outside the site build.
+- `site/package.json` lists `cookie` directly to work around a machine where a
+  stray `node_modules/cookie` in a parent directory shadowed Astro's copy.
+
 ## 3. Generated reference content
 
 Generated content lives in two places: data files under `docs/data/` that people
@@ -291,12 +316,12 @@ readable as plain Markdown on GitHub and in any doc tool.
 
 | Output | Source | Generator |
 | --- | --- | --- |
-| README summary table | `docs/data/harness-features.yaml`, rows flagged `summary: true` | `scripts/docs/generate.mjs harness-matrix` |
+| README summary table | `docs/data/harness-features.yaml`, rows flagged `summary: true` | `scripts/docs/generate.mjs harness-matrix` (built, TASK-165.1; `pnpm docs:generate`, `pnpm docs:check`) |
 | Full feature matrix page | `docs/data/harness-features.yaml` | same, all rows |
 | Per-harness supported/unsupported lists | same, filtered by harness | same |
 | Commands reference | `contributes.commands` and `contributes.menus` | `scripts/docs/generate.mjs commands` |
 | Settings reference | `contributes.configuration` | `scripts/docs/generate.mjs settings` |
-| Shipped provider profiles table | `PROVIDER_PRESETS` from the built `@sessionplane/protocol` | `scripts/docs/generate.mjs providers` |
+| Shipped provider profiles table (into the Provider profiles page) | `PROVIDER_PRESETS` from the built `@sessionplane/protocol` | `scripts/docs/generate.mjs providers` |
 | Screenshot list for contributors | `docs/data/screenshots.yaml` (section 4) | `scripts/docs/generate.mjs screenshots` |
 
 Feature matrix data. No single place in code defines harness capabilities today.
@@ -331,7 +356,12 @@ features:
 
 The generator validates the file with a zod schema (zod is already a protocol
 dependency): every harness has a value for every feature, every `partial` or `no`
-has a note, every `evidence` path exists. Moving capability flags into
+has a note, every `evidence` path exists. As built (TASK-165.1), the schema and
+rendering live in `scripts/docs/harness-matrix-lib.mjs`, parsing uses the root
+`yaml` devDependency, a value is `yes` or `{level, note}`, planned harnesses
+(Copilot) carry no per-feature values, and the README block holds the table plus a
+generated footnote for every `partial` or `no`, labelled `[^<feature>-<harness>]`.
+Moving capability flags into
 `@sessionplane/protocol` so the UI and the docs read the same table is a larger
 refactor, planned for later (decision 1).
 
@@ -342,7 +372,9 @@ descriptions from `docs/data/command-notes.yaml` and fails when a command has no
 
 Drift check. `scripts/docs/generate.mjs --check` regenerates every block in
 memory and exits non-zero, naming the file and block, when the committed text
-differs. `pnpm docs:check` runs that, then the doc build and a link check.
+differs. `pnpm docs:check` runs that, then the doc build and a link check. Only
+the `harness-matrix` block exists so far, so `pnpm docs:check` currently runs only
+that check; TASK-165.5 adds the build, link check and CI wiring.
 The repository has no workflow that runs on pull requests today (`release.yml`
 runs on tags, `verify-cloud.yml` on manual dispatch), so this design adds a docs
 workflow on pull requests and pushes to `main`, and adds `generate --check` to
@@ -351,7 +383,7 @@ workflow on pull requests and pushes to `main`, and adds `generate --check` to
 ## 4. Screenshots
 
 Reuse. The existing pipeline in `scripts/screenshots/` (documented in
-`docs/screenshots.md`) is the only way doc images get made. It installs the built
+`contributing/screenshots.md`) is the only way doc images get made. It installs the built
 VSIX into a scratch VS Code with its own home directory, user-data directory and
 daemon, uses cached real Haiku sessions over three demo projects
 (`todo-cli`, `word-stats`, `bakery-site`), captures at 2x, scans visible text for
