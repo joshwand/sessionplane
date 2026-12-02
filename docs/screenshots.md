@@ -1,6 +1,6 @@
-# Regenerating the README screenshots
+# Regenerating the screenshots
 
-The images in `docs/images/` (`hero.png`, `sidebar.png`, `chat.png`, `settings.png`, `permission.png`) are produced by scripts in `scripts/screenshots/`. They run a scratch copy of VS Code with its own profile, home directory and SessionPlane daemon over demo projects, so your real VS Code, sessions and daemon are never touched.
+The images in `docs/images/` (`hero.png`, `sidebar.png`, `chat.png`, `settings.png`, `permission.png`) are produced by scripts in `scripts/screenshots/`. The README shows only `hero.png`; the others are kept for the user documentation. They run a scratch copy of VS Code with its own profile, home directory and SessionPlane daemon over demo projects, so your real VS Code, sessions and daemon are never touched.
 
 ## Prerequisites
 

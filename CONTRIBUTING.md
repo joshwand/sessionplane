@@ -87,7 +87,7 @@ See [_memory/basicTruths/repoStructure.md](_memory/basicTruths/repoStructure.md)
 
 ## Screenshots
 
-The README images in `docs/images/` are generated; see [docs/screenshots.md](docs/screenshots.md) to regenerate them.
+The screenshots in `docs/images/` are generated; see [docs/screenshots.md](docs/screenshots.md) to regenerate them.
 
 ## Troubleshooting
 
