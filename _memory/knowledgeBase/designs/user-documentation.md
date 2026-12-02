@@ -478,7 +478,7 @@ that any tool can consume.
 | 2 | Commands and settings generators from `package.json`, `command-notes.yaml`, output into `docs/reference/commands.md` and `settings.md`. | 1 (generator script) | no |
 | 3 | Shipped provider table generator from `PROVIDER_PRESETS`; replace the table in `docs/providers.md`. | 1 | no |
 | 4 | Docs site scaffold: config, navigation from section 2, front matter convention, move `docs/providers.md` into the authentication pages as-is, local build command. | tooling decision | yes |
-| 5 | Docs workflow on pull requests that change `site/`: build, internal link check, `generate --check`, typecheck and tests, build artifact. Add `generate --check`, docs build and deploy to `release.yml`. | 1, 4 | yes (build command) |
+| 5 | Docs workflow on pull requests that change `site/` or generator inputs: build, internal link check, `generate --check`, typecheck and tests, build artifact. Add `generate --check`, docs build and deploy to `release.yml`. | 1, 4 | yes (build command) |
 | 6 | Screenshot manifest `docs/data/screenshots.yaml`; `capture.mjs` reads it; manifest-versus-pages check. No new shots. | 4 | no |
 | 7 | Cached shots, batch A: install icon, new-session pickers, sidebar search, filter and context menu, worktrees menu. | 6 | no |
 | 8 | Cached shots, batch B: settings sections with demo profile settings, scope view, chat composer (slash, `@`-file, model and mode pickers, diff, subagent, fork). May need a new demo recording with a subagent. | 6 | no |
@@ -506,7 +506,8 @@ and can run in parallel once the scaffold exists.
    pages, the harness pages (with the feature matrix) and Troubleshooting. The
    other v1 pages follow.
 3. The pull-request docs workflow runs typecheck and tests as well, and runs only
-   when the pull request changes `site/` (see the tooling design).
+   when the pull request changes `site/` or the inputs to generated pages (see the
+   tooling design).
 4. Codex screenshots are skipped for now; step 10 waits until Codex demo
    recording exists.
 5. Screenshots are dark theme only.

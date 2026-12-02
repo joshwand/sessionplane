@@ -216,7 +216,8 @@ Shape of the setup (details for the implementation task):
 - A top-level `site/` workspace package, excluded from the default build,
   with a `docs:build` script that runs the reference generators and then
   `astro build`.
-- PR workflow: runs only when a pull request changes `site/`; builds the site,
+- PR workflow: runs only when a pull request changes `site/` or the inputs to
+  generated pages; builds the site,
   checks links, runs the drift check, typecheck and tests, and uploads the build
   as an artifact. No hosted previews.
 - Deploy: the tag-push release workflow builds and deploys with
@@ -257,11 +258,11 @@ Exit path:
 3. Domain: docs are served at `sessionplane.sh/docs`; the root of the domain is
    left for the future product website.
 4. Pull-request checks: a workflow runs only when a pull request changes files
-   under `site/`. It builds the site, checks internal links, runs the
+   under `site/` or the inputs to generated pages (`packages/extension/package.json`,
+   the feature data file, the provider presets module). It builds the site, checks internal links, runs the
    generated-content drift check, runs typecheck and tests, and uploads the built
-   site as an artifact. No hosted previews. A code-only change that makes
-   generated pages stale is caught by the drift check in the release workflow,
-   not on the pull request.
+   site as an artifact. No hosted previews. The release workflow repeats the
+   drift check.
 5. Authoring: plain `.md` with `:::note` asides by default; `.mdx` only for the
    few pages that need tabs or components.
 6. Publishing: the site tracks the latest release, so the docs build and deploy

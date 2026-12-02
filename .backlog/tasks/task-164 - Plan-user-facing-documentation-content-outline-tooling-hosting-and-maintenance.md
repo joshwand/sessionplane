@@ -3,11 +3,11 @@ id: TASK-164
 title: >-
   Plan user-facing documentation: content outline, tooling, hosting and
   maintenance
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-02T03:49:03Z'
-updated_date: '2026-12-02T04:09:17Z'
+updated_date: '2026-12-02T04:18:36Z'
 labels: []
 dependencies: []
 ordinal: 326152
@@ -39,6 +39,8 @@ The README now carries only a hero screenshot, and users need real documentation
 [bd367283-2052-4d8e-860e-cea2082be935] Two Opus planning agents wrote _memory/knowledgeBase/designs/user-documentation-tooling.md (recommends Astro Starlight on GitHub Pages via Actions; Material for MkDocs in maintenance mode, Zensical beta; Dokploy previews discouraged for public repos) and user-documentation.md (site map with sources of truth and screenshots per page, generated matrix/commands/settings/provider tables with --check drift mode, screenshot manifest of about 30 steps, maintenance rules, 18-step phased plan). Found: docs/providers.md overstates quota fallback (TASK-31 open); harness capabilities are not defined in one place in code. Awaiting user answers to the open questions in both designs.
 
 [bd367283-2052-4d8e-860e-cea2082be935] User decisions recorded in both designs: Starlight on GitHub Pages; top-level site/ outside the default build; sessionplane.sh/docs; PR workflow only on site/ changes (build, links, drift, typecheck, tests, artifact); plain .md with .mdx only for tabs; YAML feature matrix now, protocol flags later; first release = install, getting started, auth, harness pages + matrix, troubleshooting; Codex shots deferred; dark only; fallback omitted until TASK-31 and docs/providers.md corrected; site tracks latest release, so build and deploy go in the tag-push release.yml; contributor docs leave docs/; Dokploy exists but stays the fallback host.
+
+[bd367283-2052-4d8e-860e-cea2082be935] Docs workflow also triggers on generator inputs (user decision); designs updated.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -54,3 +56,9 @@ starting: two Opus planning agents in parallel: tooling and hosting comparison; 
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[bd367283-2052-4d8e-860e-cea2082be935] Two designs: user-documentation-tooling.md (Starlight on GitHub Pages at sessionplane.sh/docs, top-level site/, PR checks on site/ and generator-input changes, build and deploy in the tag-push release workflow) and user-documentation.md (site map with sources of truth, generated matrix/commands/settings/providers with a drift check, screenshot manifest, maintenance rules, 18-step plan). User decisions recorded in both.
+<!-- SECTION:FINAL_SUMMARY:END -->
