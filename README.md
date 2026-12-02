@@ -2,6 +2,8 @@
 
 A command center for your coding-agent harnesses, such as Claude Code and Codex. Each session gets a full chat interface inside your IDE, where you start, resume and steer agents, approve their requests, and review their edits. Every session on your machine is in one place, including the ones you started in a terminal, so you can pick any of them up and keep going.
 
+<img src="docs/images/hero.png" width="1440" alt="The VS Code window with the SessionPlane Sessions view on the left, listing sessions for three projects, and a chat on the right showing Read tool calls and an expanded diff of a Python file">
+
 SessionPlane works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
 
 Today SessionPlane runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
@@ -39,15 +41,15 @@ Some features depend on the harness; see [Supported harnesses](#supported-harnes
 
 The Sessions view groups every session by project, with its status, branch and changed-line count:
 
-![The Sessions view in the sidebar, listing sessions grouped by project and day with their status, branch, diff size and context use](docs/images/sidebar.png)
+<img src="docs/images/sidebar.png" width="520" alt="The Sessions view in the sidebar, listing sessions grouped by project and day with their status, branch, diff size and context use">
 
 A session opens as a chat with its tool calls and an expandable diff for each file the agent edited:
 
-![A chat for a session that edited a Python file: Read tool calls, an expanded diff with added and removed lines, and a collapsed second diff](docs/images/chat.png)
+<img src="docs/images/chat.png" width="864" alt="A chat for a session that edited a Python file: Read tool calls, an expanded diff with added and removed lines, and a collapsed second diff">
 
 The Settings page sets session defaults and manages provider profiles:
 
-![The SessionPlane Settings page showing session defaults for Claude and Codex and a list of provider profiles](docs/images/settings.png)
+<img src="docs/images/settings.png" width="864" alt="The SessionPlane Settings page showing session defaults for Claude and Codex and a list of provider profiles">
 
 ## Supported harnesses
 
@@ -82,7 +84,7 @@ To update, install the newer VSIX the same way.
 3. Run `SessionPlane: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
 4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
-![A chat with a permission card above the composer: the agent asks to run a Bash command, with Allow and Deny buttons](docs/images/permission.png)
+<img src="docs/images/permission.png" width="864" alt="A chat with a permission card above the composer: the agent asks to run a Bash command, with Allow and Deny buttons">
 
 ## Privacy
 

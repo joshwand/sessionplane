@@ -17,6 +17,7 @@ describe('capture-lib', () => {
     expect(args).toContain('--user-data-dir=/tmp/x/user-data');
     expect(args).toContain('--new-window');
     expect(args).toContain('--use-mock-keychain');
+    expect(args).toContain('--force-device-scale-factor=2');
     expect(args.at(-1)).toBe('/tmp/x/projects/p');
   });
 

@@ -1,6 +1,6 @@
 # Regenerating the README screenshots
 
-The images in `docs/images/` (`sidebar.png`, `chat.png`, `settings.png`, `permission.png`) are produced by scripts in `scripts/screenshots/`. They run a scratch copy of VS Code with its own profile, home directory and SessionPlane daemon over demo projects, so your real VS Code, sessions and daemon are never touched.
+The images in `docs/images/` (`hero.png`, `sidebar.png`, `chat.png`, `settings.png`, `permission.png`) are produced by scripts in `scripts/screenshots/`. They run a scratch copy of VS Code with its own profile, home directory and SessionPlane daemon over demo projects, so your real VS Code, sessions and daemon are never touched.
 
 ## Prerequisites
 
@@ -17,8 +17,14 @@ pnpm screenshots:capture:live
 ```
 
 - `screenshots:sessions` records the demo sessions (three small projects under `/tmp/sessionplane-shots`) with Claude Haiku. Recorded sessions are cached, so it does nothing after the first run; `--refresh` records them again.
-- `screenshots:capture` builds and installs the extension, launches the scratch VS Code, takes the sidebar, chat and settings shots, and publishes all shots to `docs/images/`. It reuses the cached demo sessions and the existing permission shot. `--skip-build` reuses the last `.vsix`; `--only` limits the steps.
+- `screenshots:capture` builds and installs the extension, launches the scratch VS Code, takes the sidebar, chat, hero and settings shots, and publishes all shots to `docs/images/`. It reuses the cached demo sessions and the existing permission shot. `--skip-build` reuses the last `.vsix`; `--only` limits the steps.
 - `screenshots:capture:live` also runs the permission step, which starts a real Haiku session that asks to run a command and is then denied. Use it when the permission card changes.
+
+## Hero shot and resolution
+
+The `hero` step opens the word-stats session with its first diff expanded and captures the whole VS Code window (sidebar and chat side by side) with `page.screenshot()`. It goes through the same page-text privacy scan as the other steps. The README shows it under the tagline.
+
+VS Code is launched with `--force-device-scale-factor=2`, and the window is resized with the Electron `BrowserWindow` rather than Playwright's `setViewportSize`, which would drop the scale back to 1x. Shots are therefore 2x the logical size (the hero is 2880x1800 for a 1440x900 window). README embeds use `<img width=...>` set to the logical width so they display sharp on Retina screens. Published copies are recompressed losslessly; palette quantization visibly softened text edges.
 
 ## Cost
 

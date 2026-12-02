@@ -12,6 +12,9 @@ export const ACTIVITY_TAB_SELECTOR = `.activitybar .action-label[aria-label^="${
 // no Library/Keychains, so without it Electron safeStorage pops a "Keychain Not Found" dialog.
 // Creating a keychain instead would add it to the user's keychain search list.
 export const MOCK_KEYCHAIN_FLAG = '--use-mock-keychain';
+// Renders at 2x so shots stay sharp on Retina screens; the window keeps its logical WINDOW_SIZE.
+export const DEVICE_SCALE_FACTOR = 2;
+export const SCALE_FLAG = `--force-device-scale-factor=${DEVICE_SCALE_FACTOR}`;
 export const WINDOW_SIZE = { width: 1440, height: 900 };
 export const SIDEBAR_SELECTOR = '#workbench\\.parts\\.sidebar';
 export const LAUNCH_TIMEOUT_MS = 60_000;
@@ -38,7 +41,6 @@ export const DAEMON_COMMAND_MARKER = 'daemon';
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 export const API_KEY_PREFIX = 'sk-ant';
 // Project the new-session picker is answered with; its live session files are removed after the run.
-export const LIVE_PROJECT_NAME = 'todo-cli';
 // Claude Code caches third-party plugin marketplace metadata under .claude/plugins (repository URLs
 // containing the substring of a username). It holds no user data and is deleted after the live run.
 export const LIVE_SCAN_SKIP_DIRS = ['node_modules', '.git', 'plugins'];
@@ -90,7 +92,7 @@ export function launchArgs(layout, workspaceDir) {
   return [
     ...isolationArgs(layout),
     '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-    '--disable-updates', '--new-window', MOCK_KEYCHAIN_FLAG,
+    '--disable-updates', '--new-window', MOCK_KEYCHAIN_FLAG, SCALE_FLAG,
     workspaceDir,
   ];
 }

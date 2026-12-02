@@ -19,7 +19,7 @@ import {
   SIDEBAR_WIDTH, SASH_SELECTOR, STEP_TIMEOUT_MS, EDITOR_SELECTOR, DIFF_CARD_SELECTOR, CHAT_SESSION_TITLE, COMMAND_PALETTE_KEY,
   SETTINGS_COMMAND_TITLE, SETTINGS_MARKER_TEXT, CLOSE_SECONDARY_BAR_COMMAND_TITLE, CLEAR_NOTIFICATION_COMMANDS,
   API_KEY_ENV, NEW_SESSION_COMMAND_TITLE, PERMISSION_MODE_ASKING, LIVE_STEP_TIMEOUT_MS, COMPOSER_SELECTOR, BLOCKING_BAR_SELECTOR,
-  PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, LIVE_PROJECT_NAME, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
+  PERMISSION_DENY_SELECTOR, APP_ROOT_SELECTOR, PERMISSION_PROMPT, CLOSE_ALL_EDITORS_COMMAND_TITLE, LIVE_SCAN_SKIP_DIRS, FOLLOW_UP_PICKER_COUNT, API_KEY_PREFIX,
   liveSettings, newPaths, planSteps, WORKBENCH_SELECTOR, pageTextPatterns, findPageTextHits,
   captureLayout, shotPath, selectSteps, parseCaptureArgs, sashDragTarget, installArgs, launchArgs, launchEnv, parseDaemonRecord, isDaemonCommand, showsAllProjects,
 } from './capture-lib.mjs';
@@ -189,6 +189,20 @@ async function saveShot(page, locator, step, file) {
   await locator.screenshot({ path: file });
 }
 
+// Opens the word-stats session, expands its first diff, scrolls to the top and clears toasts.
+async function openChatWithDiff(page, sidebarFrame) {
+  await sidebarFrame.getByText(CHAT_SESSION_TITLE).click();
+  const frame = await waitForFrame(page, (f) => f.locator(DIFF_CARD_SELECTOR).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
+  const card = frame.locator(DIFF_CARD_SELECTOR).first();
+  if (!(await card.evaluate((el) => el.open))) await card.locator('summary .edit-path').click();
+  await frame.locator(`${DIFF_CARD_SELECTOR}[open] .diff`).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  await frame.evaluate(() => {
+    for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
+  });
+  await clearNotifications(page);
+  await sleep(SETTLE_MS);
+}
+
 // Each step takes ctx = {page, layout, sidebarFrame} and writes its own shot named after the step.
 const STEPS = [
   {
@@ -202,16 +216,17 @@ const STEPS = [
   {
     name: 'chat',
     async run({ page, layout, sidebarFrame }) {
-      await sidebarFrame.getByText(CHAT_SESSION_TITLE).click();
-      const frame = await waitForFrame(page, (f) => f.locator(DIFF_CARD_SELECTOR).first().waitFor({ timeout: POLL_MS }), STEP_TIMEOUT_MS);
-      await frame.locator(DIFF_CARD_SELECTOR).first().locator('summary .edit-path').click();
-      await frame.locator(`${DIFF_CARD_SELECTOR}[open] .diff`).first().waitFor({ timeout: STEP_TIMEOUT_MS });
-      await frame.evaluate(() => {
-        for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
-      });
-      await clearNotifications(page);
-      await sleep(SETTLE_MS);
+      await openChatWithDiff(page, sidebarFrame);
       await saveShot(page, page.locator(EDITOR_SELECTOR), 'chat', shotPath(layout, 'chat'));
+    },
+  },
+  {
+    // The whole window: sidebar plus the word-stats chat with its diff expanded.
+    name: 'hero',
+    async run({ page, layout, sidebarFrame }) {
+      await openChatWithDiff(page, sidebarFrame);
+      await assertPageTextClean(page, 'hero');
+      await page.screenshot({ path: shotPath(layout, 'hero') });
     },
   },
   {
@@ -261,10 +276,7 @@ function stepShotPath(step) {
 async function startLiveSession(page, prompt) {
   await runCommand(page, CLOSE_ALL_EDITORS_COMMAND_TITLE);
   await runCommand(page, NEW_SESSION_COMMAND_TITLE);
-  await page.keyboard.type(LIVE_PROJECT_NAME);
-  await sleep(POLL_MS * 2);
-  await page.keyboard.press('Enter');
-  // Then "Where should this session work?" (first entry: main checkout) and the agent picker (first: Claude Code).
+  // The workspace has one folder, so the project picker is skipped: "Where should this session work?" (first entry: main checkout) and the agent picker (first: Claude Code).
   for (let i = 0; i < FOLLOW_UP_PICKER_COUNT; i++) {
     await sleep(POLL_MS * 2);
     await page.keyboard.press('Enter');
@@ -342,7 +354,9 @@ async function main() {
   let plan;
   try {
     const page = await app.firstWindow();
-    await page.setViewportSize(WINDOW_SIZE);
+    // Resizing the BrowserWindow keeps the 2x device scale; page.setViewportSize would reset it to 1x.
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(size.width, size.height), WINDOW_SIZE);
+    console.log(`devicePixelRatio ${await page.evaluate(() => window.devicePixelRatio)}, viewport ${JSON.stringify(await page.evaluate(() => [innerWidth, innerHeight]))}`);
     const tab = page.locator(ACTIVITY_TAB_SELECTOR);
     await tab.waitFor({ timeout: LAUNCH_TIMEOUT_MS });
     const selected = await tab.evaluate((el) => el.closest('.action-item')?.classList.contains('checked'));
