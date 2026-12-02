@@ -2,7 +2,9 @@
 
 Status: approved 2026-12-01 (TASK-160.2). Subtask 1 (TASK-160.3: flag, SDK wrapper,
 pool, bundling) is implemented and merged into the integration branch `task-160-integration`
-(section 10); no Copilot code is on main yet. Evidence: the TASK-160.1 spike
+(section 10). Subtask 2 (TASK-160.4: runner, minimal feed, text items) is implemented
+on its own branch, awaiting merge into the integration branch. No Copilot code is on
+main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -30,10 +32,10 @@ hidden or explain why they are absent.
 3. **Built-in GitHub MCP server.** On by default, controlled by
    `sessionplane.copilot.githubMcpServer` (default true). When false, the runner
    passes the server name in `disabledMcpServers` [T, session config, exact names].
-   The server's registered name is assumed to be `github-mcp-server` [A]. Subtask 1
-   could not confirm it: `session.rpc.mcp.list()` returns no servers after
-   `createSession` until a message is sent, so confirming it moves to subtask 2,
-   which sends messages. `githubMcpToolConfig` only tunes toolsets, it cannot
+   The server's registered name is `github-mcp-server` [V]: after the first send,
+   `session.rpc.mcp.list()` reports it with source `builtin` and the URL
+   `https://api.individual.githubcopilot.com/mcp/readonly`. Before any send the list
+   is empty, and no `mcp.*` events reach the session event stream. `githubMcpToolConfig` only tunes toolsets, it cannot
    disable the server.
 4. **Telemetry.** The runtime's OpenTelemetry output is kept off. `TelemetryConfig`
    (`CopilotClientOptions.telemetry`) has no off switch: it only sets exporter
@@ -73,7 +75,7 @@ Implements `Runner` from `packages/daemon/src/runners/runner.ts` with `kind: 'co
 | `listModels` | `client.listModels()` [V] | Pricing units in section 6. |
 | `getContextUsage` / `onContextUsage` | `session.usage_info {tokenLimit, currentTokens}` [V] | |
 | `onCostUsd` | not emitted | Prices are AIC units [V] with unconfirmed dollar value; no invented dollar figure. |
-| `onDelta` | `assistant.message_delta.deltaContent` to text, `assistant.reasoning_delta.content` to thinking [T] | `assistant.streaming_delta` carries only `totalResponseSizeBytes` and is ignored. Slice 1 must verify the mapping live. |
+| `onDelta` | `assistant.message_delta.deltaContent` to text, `assistant.reasoning_delta.deltaContent` to thinking [V] | `assistant.streaming_delta` carries only `totalResponseSizeBytes` and is ignored. Events carrying an `agentId` produce no deltas. |
 | `onNotice` | `session.warning`, `session.info` [T] | |
 | `onTasksChanged` | never called | Tasks stay empty until subagents are scoped. |
 | `onPermissionModeChanged` | `session.mode_changed` [T] | |
@@ -88,8 +90,10 @@ the next `assistant.turn_start`) status stays running: only `session.idle` ends 
 turn. `session.error` [T] to error with `recoverable: true` while the client
 connection is alive, applying TASK-119's rule from the start. Runtime exit or
 JSON-RPC transport close is error without the flag, and the daemon detaches the
-runner. `session.warning` and `session.info` [T] go to `onNotice`. Confirm the
-`session.error` payload shape in slice 1.
+runner. `session.warning` and `session.info` [T] go to `onNotice`. The
+`session.error` payload carries `message`, `errorType` and optional `statusCode` and
+`errorCode` [T]; the runner maps them to the error's `httpStatus`, `errorCode` and
+`errorType`. A real `session.error` has not been observed yet (subtask 14).
 
 **Permission parking.** The handler receives `(request, { sessionId })` and has no
 `requestId`; the `permission.requested` event carries `requestId` and fires at the
@@ -190,9 +194,11 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   top-level binding fails to parse; and koffi is bundled but never loaded, because
   only in-process hosting uses it (its install script is disabled in
   `pnpm-workspace.yaml` `allowBuilds`). The daemon build writes `dist/daemon.js`;
-  the extension build copies it to its own `dist/daemon.mjs`. Starting the bundled
-  daemon and opening a Copilot session through RPC first becomes possible in
-  subtask 2.
+  the extension build copies it to its own `dist/daemon.mjs`. The bundled daemon,
+  started with the flag on and the development runtime resolver, creates a Copilot
+  session over RPC and streams a reply [V] (`test/copilot-live.test.ts`, opt-in with
+  `SESSIONPLANE_COPILOT_LIVE=1`). `COPILOT_HOME` set in the daemon's environment reaches
+  the runtime, because the pool passes the daemon environment through.
 - **Distribution risks.** macOS Gatekeeper and signing for a downloaded executable
   (quarantine attribute, notarisation of the binary); download size and time on first
   use, with progress and a resumable download; integrity failure handling (refuse to
@@ -254,6 +260,7 @@ event-index cursor.
 | --- | --- |
 | `user.message` | user item with attachments |
 | `assistant.message` (text, `toolRequests`) | assistant text plus tool-call items |
+| `assistant.reasoning` (`content`, `reasoningId`) | thinking item. `getEvents()` lists it after the `assistant.message` it belongs to [V], so a reopened chat shows thinking below the answer unless subtask 4 reorders it |
 | `tool.execution_start/complete` | tool run result; failures carry the error (deny feedback appears here [V]) |
 | `bash` tool / `shell` permission | shared Bash presentation (`fullCommandText`, `intention`) |
 | write tools / `write` permission | `EditCards`/`DiffCard` via `ToolFileView` where the payload has a diff or contents [A] |
@@ -406,10 +413,9 @@ Copilot `autopilot` is not exposed. `session.mode_changed` [T] drives
 ## 9. Open questions and risks
 
 Unverified by the spike: permission holds over 35 s; `session.error` shape and
-recoverability; delta mapping (decided from types, to be checked live); behaviour of
+recoverability; behaviour of
 older runtimes lacking `toolCallId`; what the runtime sends as telemetry
-independent of the `telemetry` option; stdio on Windows; the GitHub MCP server's
-registered name; attachments; per-client or per-session
+independent of the `telemetry` option; stdio on Windows; attachments; per-client or per-session
 `gitHubToken` in one runtime; BYOK and other auth routes; `continuePendingWork`;
 whether a live-attached second client can answer permissions (blocks restart
 survival); idle timeout; the mid-session `model_change` event; plan mode.
