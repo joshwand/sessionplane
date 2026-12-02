@@ -1,11 +1,11 @@
 ---
 id: TASK-78
-title: update README for public consumption
+title: prepare project for public consumption
 status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-16 17:21'
-updated_date: '2026-11-11 18:19'
+updated_date: '2026-11-29 07:25'
 labels: []
 dependencies: []
 ---
