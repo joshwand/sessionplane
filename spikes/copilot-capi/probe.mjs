@@ -148,6 +148,33 @@ const scenarios = {
       contextManagementNoBeta: await probe(msg({ max_tokens: 4, context_management: ctxMgmt })),
     };
   },
+  async systemForms() {
+    const out = {};
+    for (const [name, system] of [['string', 'You are terse.'], ['blocks', [{ type: 'text', text: 'You are terse.' }]]]) {
+      const s = summarise(await call('/v1/messages', { body: msg({ max_tokens: 8, system }) }));
+      out[name] = { status: s.status, error: s.status === 200 ? undefined : s.body };
+    }
+    return out;
+  },
+  async noIntentHeaders() {
+    // Each default header is overridden with undefined so fetch omits it; one request per header, then all three.
+    const names = ['OpenAI-Intent', 'X-Interaction-Type', 'X-GitHub-Api-Version'];
+    const out = {};
+    for (const group of [...names.map((n) => [n]), names]) {
+      const s = summarise(await call('/v1/messages', { body: msg({ max_tokens: 8 }), extra: Object.fromEntries(group.map((n) => [n, undefined])) }));
+      out[`without ${group.join(' + ')}`] = { status: s.status, error: s.status === 200 ? undefined : s.body };
+    }
+    return out;
+  },
+  async smallFastModels() {
+    // Model IDs found in the Claude Code binary that are not in the CAPI catalog, plus a policy-disabled catalog model.
+    const out = {};
+    for (const model of ['claude-sonnet-4-5', 'claude-opus-4-5', 'claude-sonnet-4-6', 'claude-opus-5-5', 'claude-opus-5']) {
+      const s = summarise(await call('/v1/messages', { body: msg({ model, max_tokens: 1 }) }));
+      out[model] = { status: s.status, error: s.status === 200 ? undefined : s.body, served: s.body?.model };
+    }
+    return out;
+  },
   async countTokens() {
     const r = await call('/v1/messages/count_tokens', { body: { model: CHEAP_MODEL, messages: [{ role: 'user', content: 'hello' }] } });
     return summarise(r);

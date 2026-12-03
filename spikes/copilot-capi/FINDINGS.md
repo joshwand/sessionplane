@@ -8,7 +8,7 @@ and writes trimmed output to `results.json` (a rerun overwrites it with the scen
 Environment: individual Copilot plan (Pro-sized, 1500 entitlement), API base
 `https://api.individual.githubcopilot.com` from `/copilot_internal/user`. Cheapest
 Messages model was `claude-haiku-5.5` (10 credits/M input); `claude-haiku-4.5` was used
-where budgeted thinking was needed. Total requests sent by the script: 43, of which 4 were base-URL discovery calls and 1 a models listing, leaving 38 inference calls (plus 2 manual curl calls for discovery and the model list).
+where budgeted thinking was needed. Total requests sent by the script: 57, of which 6 were base-URL discovery calls and 1 a models listing, leaving 50 message calls (plus 2 manual curl calls for discovery and the model list).
 
 ## Results
 
@@ -55,6 +55,32 @@ tokens: 18*10e9/1e6 + 4*50e9/1e6 = 380000 nano-AIU, as returned.
 
 Confidence: high that nano-AIU / 1e9 = credits and 1 credit = $0.01. The quota header
 unit match is inferred from a small sample (header shows one decimal).
+
+## Design follow-up checks
+
+- `system` as a plain string and as an array of text blocks: both 200. VS Code's
+  string-to-array conversion is not needed on this plan.
+- Intent headers: omitting `OpenAI-Intent` alone, or `X-Interaction-Type` alone, still
+  returned 200. Omitting `X-GitHub-Api-Version` returns 400 with a plain-text body
+  `bad request: error: invalid apiVersion` (not JSON). So the API version header is
+  required (value `2026-01-09` used); the two intent headers are not.
+- Small-fast model IDs. The Claude Code binary (agent-sdk 0.3.283) honours
+  `ANTHROPIC_SMALL_FAST_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL`; the only Haiku ID it
+  embeds is `claude-haiku-4-5` (dated `claude-haiku-4-5-20251001`), which CAPI accepts
+  (200). It also embeds older IDs (sonnet-4-0/4-5/4-6, opus-4-0/4-1/4-5/4-6/4-7/4-8,
+  opus-5, opus-5-5, sonnet-5, fable-5, fable-5-1). CAPI responses for IDs outside the
+  account's enabled set, all HTTP 400 with body `{"error":{"message","code","param":"model","type":"invalid_request_error"}}`:
+  `claude-sonnet-4-5` code `model_not_supported`; `claude-opus-5` and `claude-opus-5-5`
+  `model_not_supported` (policy-disabled here); `claude-sonnet-4-6` `model_deprecated`
+  (message names `claude-sonnet-4.6`); `claude-opus-4-5` `model_not_available_for_integrator`
+  ("integrator copilot-4-cli", from the omitted Copilot-Integration-Id). The proxy
+  must map or reject Claude Code's default Sonnet/Opus IDs to what `/models` lists, and
+  it can serve small-fast requests with `claude-haiku-4-5`. Sonnet 5 and 5.5 were not
+  called.
+- Error shapes: no 403 or 429 occurred and no rate limit was provoked. Observed
+  errors were 400 only: JSON `{"error":{message,code,param,type}}` from CAPI model
+  checks, Anthropic-style `{"type":"error","error":{...},"request_id"}` for body
+  validation, and plain text for the API version header.
 
 ## Not verified
 
