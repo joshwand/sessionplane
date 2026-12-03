@@ -1,0 +1,84 @@
+{
+  "systemForms": {
+    "string": {
+      "status": 200
+    },
+    "blocks": {
+      "status": 200
+    }
+  },
+  "noIntentHeaders": {
+    "without OpenAI-Intent": {
+      "status": 200
+    },
+    "without X-Interaction-Type": {
+      "status": 200
+    },
+    "without X-GitHub-Api-Version": {
+      "status": 400,
+      "error": "bad request: error: invalid apiVersion\n"
+    },
+    "without OpenAI-Intent + X-Interaction-Type + X-GitHub-Api-Version": {
+      "status": 400,
+      "error": "bad request: error: invalid apiVersion\n"
+    }
+  },
+  "smallFastModels": {
+    "claude-sonnet-4-5": {
+      "status": 400,
+      "error": {
+        "error": {
+          "message": "The requested model is not supported.",
+          "code": "model_not_supported",
+          "param": "model",
+          "type": "invalid_request_error"
+        }
+      }
+    },
+    "claude-opus-4-5": {
+      "status": 400,
+      "error": {
+        "error": {
+          "message": "The requested model is not available for integrator \"copilot-4-cli\". Verify the correct Copilot-Integration-Id header is being sent.",
+          "code": "model_not_available_for_integrator",
+          "param": "model",
+          "type": "invalid_request_error"
+        }
+      }
+    },
+    "claude-sonnet-4-6": {
+      "status": 400,
+      "error": {
+        "error": {
+          "message": "The requested model \"claude-sonnet-4.6\" has been deprecated and is no longer available.",
+          "code": "model_deprecated",
+          "param": "model",
+          "type": "invalid_request_error"
+        }
+      }
+    },
+    "claude-opus-5-5": {
+      "status": 400,
+      "error": {
+        "error": {
+          "message": "The requested model is not supported.",
+          "code": "model_not_supported",
+          "param": "model",
+          "type": "invalid_request_error"
+        }
+      }
+    },
+    "claude-opus-5": {
+      "status": 400,
+      "error": {
+        "error": {
+          "message": "The requested model is not supported.",
+          "code": "model_not_supported",
+          "param": "model",
+          "type": "invalid_request_error"
+        }
+      }
+    }
+  },
+  "_requestCount": 9
+}
