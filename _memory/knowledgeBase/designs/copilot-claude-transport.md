@@ -1,6 +1,8 @@
 # Copilot inference for Claude sessions
 
-Status: approved 2026-12-03 (TASK-159.1). No code exists. Parent task
+Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) is built and
+unit-tested on `feature/task-159-copilot-inference` but not wired into launch
+(section 2, "Implementation"); nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
 
@@ -112,6 +114,31 @@ gh CLI reader). `provider-profile.ts` gains one branch for the Copilot transport
 | `GET /v1/models` | Return the Messages-capable, policy-enabled Claude models from the CAPI catalog in Anthropic list format (`data[]` of `{type: "model", id, display_name}`, `has_more: false`), with IDs in SDK form. |
 | `POST /v1/messages/count_tokens` | See count_tokens below. |
 | anything else | 404 with an Anthropic error envelope (`not_found_error`). |
+
+### Implementation (TASK-159.3)
+
+`packages/daemon/src/copilot-proxy.ts` exports `createCopilotProxy({ upstream,
+userAgent, headerTimeoutMs?, log? })`. The upstream is an injected
+`CopilotUpstream { getBaseUrl(); getToken() }`, each sync or async, which TASK-159.6
+supplies from discovery and the credential holder. The returned `CopilotProxy` has
+`start()` (resolves the port; concurrent calls share one listen), `stop()` (clears
+all credentials), `baseUrl()`, `issueCredential(sessionId)`,
+`revokeCredential(credential)`, `revokeSession(sessionId)` and `getUsage(sessionId)`.
+The caller owns the listener lifecycle (start on first Copilot launch, linger close)
+and credential issue and revocation at runner start and stop. Usage survives
+credential revocation and is keyed by session.
+
+Behaviour beyond the sections below: the credential is read from
+`Authorization: Bearer` only; upstream redirects are refused with 502; the query
+string is forwarded; `retry-after` and request-id headers are passed back; error
+envelopes carry CAPI's `code` both in the message and as an `error.code` field;
+plain-text error bodies are stripped of HTML and tokens and truncated to
+`MAX_ERROR_TEXT_LENGTH`; input and cache tokens come from `message_start` and output
+and `copilot_usage` from the last `message_delta`; the synthetic stream error frame is
+sent only when neither `message_stop` nor an upstream error frame was seen.
+
+Still open for TASK-159.6: discovery and its cache, the 401 refresh-and-retry, 403
+handling beyond conversion, `/v1/models`, and launch wiring.
 
 ### Endpoint discovery and caching
 
