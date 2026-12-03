@@ -4,8 +4,10 @@ Status: approved 2026-12-01 (TASK-160.2). Subtask 1 (TASK-160.3: flag, SDK wrapp
 pool, bundling) is implemented and merged into the integration branch `task-160-integration`
 (section 10), as are subtasks 2 to 6 (TASK-160.4 to 160.8: runner and feed,
 permissions and interruption, item adapters, extension and webview provider
-generalisation) and the subtask 10 investigation (TASK-160.12, outcome approved). No
-Copilot code is on main yet. Evidence: the TASK-160.1 spike
+generalisation), subtasks 8 and 11 (TASK-160.10 models and context, TASK-160.13
+catalog), the first half of subtask 7 (TASK-160.9: status states and the runtime-path
+setting; the download is outstanding) and the subtask 10 investigation (TASK-160.12,
+outcome approved). No Copilot code is on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
 (`dist/types.d.ts`, `dist/session.d.ts`, `dist/generated/rpc.d.ts`,
@@ -22,7 +24,9 @@ hidden or explain why they are absent.
 ## Decisions
 
 1. **Runtime distribution.** The runtime is downloaded on demand into extension
-   global storage, pinned by version and sha256. Per-platform VSIXs are rejected
+   global storage, pinned by version and by the sha512 integrity npm publishes for
+   each platform package, read from registry metadata for all six platforms (so no
+   tarball needs downloading to pin it). Per-platform VSIXs are rejected
    (each carries a 184 MB binary and multiplies the publish matrix). Reusing an
    installed `copilot` CLI is rejected (version skew with the pinned SDK, and no
    control over what the user has installed).
@@ -179,9 +183,12 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   bundles the daemon with esbuild (`packages/daemon/esbuild.mjs`), so the SDK's
   platform-package lookup will not resolve from `dist/daemon.mjs` [A]. Resolve the
   runtime path explicitly and pass it to `forStdio({ path })`, in order:
-  1. the `sessionplane.copilot.runtimePath` setting;
+  1. the `sessionplane.copilot.runtimePath` setting (machine scope, forwarded to the
+     daemon as `SESSIONPLANE_COPILOT_RUNTIME_PATH` at spawn, so a change needs a
+     daemon restart). A configured path that does not exist reports `not-installed`;
+     it does not fall through to the later steps [V];
   2. a runtime downloaded on demand into extension global storage, pinned by version
-     and sha256 from the platform package's npm tarball (decision 1);
+     and sha512 integrity from the platform package's npm metadata (decision 1);
   3. a development fallback (`resolveBundledRuntimePath`). pnpm does not expose the
      platform package (a transitive optional dependency) from
      `packages/daemon/node_modules`, so the fallback resolves it relative to the SDK's
@@ -203,7 +210,7 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
 - **Distribution risks.** macOS Gatekeeper and signing for a downloaded executable
   (quarantine attribute, notarisation of the binary); download size and time on first
   use, with progress and a resumable download; integrity failure handling (refuse to
-  run on a sha256 mismatch).
+  run on an integrity mismatch).
 - **Workspace trust.** Untrusted workspaces do not start Copilot sessions, matching
   how profiles treat untrusted workspaces (see `model-picker.md` and
   `model-catalog-discovery.md`). The extension offers Copilot in New Session only
@@ -221,8 +228,21 @@ external Copilot sessions. The spike only used a private `baseDirectory`; the
 default root (`~/.copilot/session-state` per the types [T]) is confirmed in the
 catalog slice. Consequences:
 
-- External sessions come from `client.listSessions()` / `getSessionMetadata()` [T]:
-  `sessionId`, times, `summary`, `context` (cwd, git) and `clientName`.
+- External sessions come from `client.listSessions()` / `getSessionMetadata()` [V]:
+  `sessionId`, times, `summary`, `context` (cwd, git), `clientName` and
+  `lastClientName`. `copilot-catalog.ts` maps cwd from `context.workingDirectory`,
+  the title from the first line of `summary` (fallback "Copilot session"; the summary
+  already reflects the first prompt), and activity from `modifiedTime`. The runtime
+  lists only sessions with history: sessions created but never sent a message (no
+  `events.jsonl`) do not appear [V].
+- A SessionPlane-created session merges with its catalog entry: the catalog supplies
+  title, time and cwd; the created record keeps origin, model and worktree fields.
+  Live titles republish from `session.title_changed` on the attached runner.
+- Signed-out still lists the local store; the catalog reports `availability`
+  (available, signed-out, not-installed, error) and fails only when the runtime is
+  unusable, so a missing runtime is distinct from an empty list. Until TASK-160.9's
+  second half lands, not-installed is detected through an injected check on the
+  development resolver.
 - Entries with `isRemote: true` are excluded from listing; SessionPlane cannot drive
   them.
 - **Live drivers** (approved outcome of subtask 10; evidence in
@@ -236,9 +256,9 @@ catalog slice. Consequences:
   runtime. `workspace.yaml`, `clientName`/`lastClientName`, mtimes,
   `.workspace-fork.lock`, `.session-operation-locks/*` and `ide/*.lock` are not live
   signals. Policy:
-  - the catalog calls `checkInUse` for listed ids and badges "in use by another
-    process" without hiding the session; an error or missing method means unknown and
-    shows no badge;
+  - the catalog calls `checkInUse` for listed ids and sets `Session.inUseElsewhere`
+    (unset means unknown, `false` means checked and free); the sidebar meta line shows
+    "In use elsewhere" without hiding the session [V daemon side; badge unit-tested];
   - opening such a session read-only is allowed;
   - before `sessions.resume` or a send, the daemon re-checks that id; if in use, the
     user confirms that sending from SessionPlane interleaves with the other driver.
@@ -324,12 +344,15 @@ jumping to the matching item, unlike Codex. Results group under "Copilot".
 
 ## 6. Auth, profiles, status, models
 
-- **Status.** `DaemonStatus.copilot?: CopilotAvailability` with state `available |
-  not-installed | signed-out | error`, plus `authType` and `login`
-  (`packages/protocol/src/types.ts`), from runtime resolution and
-  `client.getAuthStatus()` (spike saw `{isAuthenticated: true, authType: 'gh-cli'}`
-  [V]). `not-installed` means the runtime is not resolved or downloaded; `error`
-  carries the message.
+- **Status.** `DaemonStatus.copilot?: CopilotAvailability`, present only while the
+  flag is on, with state `available | not-installed | signed-out | error`, a
+  `message` saying what to do, and `authType` and `login` when available
+  (`packages/protocol/src/types.ts`). `copilot-status.ts` computes it from runtime
+  resolution and `client.getAuthStatus()` over a short lease, caching an available
+  result for 30 s and a failure for 5 s; `invalidate()` forces a re-probe (for use
+  after a download). Signed-out suggests `gh auth login` or `copilot login`. The
+  extension shows non-available states as a warning notification beside the Codex
+  one [V for available and not-installed; signed-out against a fake client only].
 - **Default auth.** Logged-in user: gh CLI, stored Copilot CLI OAuth login, or
   `COPILOT_GITHUB_TOKEN`/`GH_TOKEN`/`GITHUB_TOKEN` [V for gh-cli only].
 - **Profiles.** Add a `copilot` harness to `provider-presets.ts`, the profile schema
@@ -340,9 +363,16 @@ jumping to the matching item, unlike Codex. Results group under "Copilot".
   re-supplies the token. Copilot is not a fallback target for Claude or Codex.
 - **Models.** `listModels()` feeds `models.list` and the per-provider cache; the
   background fetch uses a short-lived pool lease (`model-list-fetch.ts`). Context
-  length comes from model capabilities. Leave pricing empty, because `ModelPricing`
-  is USD per million and Copilot reports AIC units [V]. Policy-disabled models show
-  as disabled, not hidden [A].
+  length comes from `capabilities.limits.max_context_window_tokens` (`auto` has
+  none). Leave pricing empty, because `ModelPricing` is USD per million and Copilot
+  reports AIC units [V]. Policy-disabled models are omitted, because `ModelChoice`
+  has no disabled field; showing them disabled needs a protocol change. Switching uses
+  `session.setModel`, confirmed by `session.model_change`, and the next turn runs on
+  the new model [V]. The runtime also accepts ids outside the catalog, after which no
+  turn result arrived, so the picker offers catalog models only. Context usage comes
+  from `session.usage_info` (`currentTokens`, `tokenLimit`); its limit is the
+  runtime's window for the session (128000 for `claude-haiku-4.5`, 872000 for
+  `claude-haiku-5.5`), not the catalog value [V].
 
 ## 7. Permissions
 
