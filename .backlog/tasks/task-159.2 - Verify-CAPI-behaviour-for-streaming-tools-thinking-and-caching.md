@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:11Z'
-updated_date: '2026-12-03T16:26:10Z'
+updated_date: '2026-12-03T16:30:35Z'
 labels:
   - copilot
   - spike
@@ -35,6 +35,14 @@ The 2026-12-01 probe only sent one non-streaming request. Before the proxy is bu
 - [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] (Copied from the probe worktree, where the probe agent wrote them by mistake.) agent: Claude Code subagent (Sonnet) for the parent session. Probe committed 6be5a92 on branch task-159.2-capi-probe (spikes/copilot-capi/probe.mjs, FINDINGS.md, results.json). Streaming, tools, caching, images, count_tokens work; budget thinking works on haiku-4.5 only (haiku-5.5 needs adaptive); dashed and dotted model IDs both accepted; all anthropic-beta values accepted including a bogus one (betas gate body fields like context_management). 1 AIU = 1e9 nano-AIU = 1 GitHub AI Credit = $0.01 (docs plus matching API rates). 43 script requests. Unverified: Sonnet/Opus/Fable, combined features, rate limits, business plans.
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Follow-up checks added to the probe and FINDINGS.md (8d71d0d): system string ok; X-GitHub-Api-Version required, intent headers optional; claude-haiku-4-5 accepted, other Claude Code default IDs rejected with 400 codes. 57 script requests total.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
