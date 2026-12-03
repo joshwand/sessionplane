@@ -1,0 +1,927 @@
+{
+  "streaming": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream",
+      "x-github-request-id": "DC0D:20945F:9CF00C:A22C45:6B1195BC",
+      "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+      "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.8&rst=2027-01-01T00%3A00%3A00Z&totRem=1437.1",
+      "x-request-id": "63808d7a-96f0-40e8-99d8-ab0bb1f7f041"
+    },
+    "eventTypes": [
+      "message_start",
+      "content_block_start",
+      "ping",
+      "content_block_delta",
+      "content_block_stop",
+      "message_delta",
+      "message_stop",
+      null
+    ],
+    "sample": [
+      {
+        "event": "message_start",
+        "data": {
+          "message": {
+            "container": null,
+            "content": [],
+            "diagnostics": null,
+            "id": "msg_011Chf6GH2cXtUuMrSJsHc1u",
+            "model": "claude-haiku-5-5",
+            "role": "assistant",
+            "stop_details": null,
+            "stop_reason": null,
+            "stop_sequence": null,
+            "type": "message",
+            "usage": {
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "inference_geo": "global",
+              "input_tokens": 18,
+              "output_tokens": 4,
+              "speed": "standard"
+            }
+          },
+          "type": "message_start"
+        }
+      },
+      {
+        "event": "content_block_start",
+        "data": {
+          "content_block": {
+            "text": "",
+            "type": "text"
+          },
+          "index": 0,
+          "type": "content_block_start"
+        }
+      },
+      {
+        "event": "ping",
+        "data": {
+          "type": "ping"
+        }
+      },
+      {
+        "event": "content_block_delta",
+        "data": {
+          "delta": {
+            "text": "ok",
+            "type": "text_delta"
+          },
+          "index": 0,
+          "type": "content_block_delta"
+        }
+      }
+    ],
+    "last": [
+      {
+        "event": "message_delta",
+        "data": {
+          "copilot_usage": {
+            "token_details": [
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 10000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 18,
+                "token_type": "input"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 1000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 0,
+                "token_type": "cache_read"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 12500000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 0,
+                "token_type": "cache_write"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 50000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 4,
+                "token_type": "output"
+              }
+            ],
+            "total_nano_aiu": 380000
+          },
+          "delta": {
+            "container": null,
+            "stop_details": null,
+            "stop_reason": "end_turn",
+            "stop_sequence": null
+          },
+          "type": "message_delta",
+          "usage": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 18,
+            "output_tokens": 4,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            }
+          }
+        }
+      },
+      {
+        "event": "message_stop",
+        "data": {
+          "type": "message_stop"
+        }
+      },
+      {
+        "data": "[DONE]"
+      }
+    ],
+    "usageEvents": [
+      {
+        "event": "message_start",
+        "data": {
+          "message": {
+            "container": null,
+            "content": [],
+            "diagnostics": null,
+            "id": "msg_011Chf6GH2cXtUuMrSJsHc1u",
+            "model": "claude-haiku-5-5",
+            "role": "assistant",
+            "stop_details": null,
+            "stop_reason": null,
+            "stop_sequence": null,
+            "type": "message",
+            "usage": {
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "inference_geo": "global",
+              "input_tokens": 18,
+              "output_tokens": 4,
+              "speed": "standard"
+            }
+          },
+          "type": "message_start"
+        }
+      },
+      {
+        "event": "message_delta",
+        "data": {
+          "copilot_usage": {
+            "token_details": [
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 10000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 18,
+                "token_type": "input"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 1000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 0,
+                "token_type": "cache_read"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 12500000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 0,
+                "token_type": "cache_write"
+              },
+              {
+                "batch_size": 1000000,
+                "cost_per_batch": 50000000000,
+                "model": "claude-haiku-5.5",
+                "token_count": 4,
+                "token_type": "output"
+              }
+            ],
+            "total_nano_aiu": 380000
+          },
+          "delta": {
+            "container": null,
+            "stop_details": null,
+            "stop_reason": "end_turn",
+            "stop_sequence": null
+          },
+          "type": "message_delta",
+          "usage": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 18,
+            "output_tokens": 4,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            }
+          }
+        }
+      }
+    ]
+  },
+  "tools": {
+    "turn1": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-github-request-id": "DC20:356226:96F129:9C281F:6B1195BD",
+        "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+        "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.8&rst=2027-01-01T00%3A00%3A00Z&totRem=1437.1",
+        "x-request-id": "0cc3eb60-7fac-4dfa-8846-73b162b5324d"
+      },
+      "body": {
+        "container": null,
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_01UCCwSekYFcfnRhGCBfntJP",
+            "input": {
+              "city": "Paris"
+            },
+            "name": "get_weather",
+            "type": "tool_use"
+          }
+        ],
+        "copilot_usage": {
+          "token_details": [
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 10000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 497,
+              "token_type": "input"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 1000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_read"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 12500000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_write"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 50000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 34,
+              "token_type": "output"
+            }
+          ],
+          "total_nano_aiu": 6670000
+        },
+        "diagnostics": null,
+        "id": "msg_011Chf6GLXiWfDsrDMgX7eUh",
+        "model": "claude-haiku-5-5",
+        "role": "assistant",
+        "stop_details": null,
+        "stop_reason": "tool_use",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "inference_geo": "global",
+          "input_tokens": 497,
+          "output_tokens": 34,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "speed": "standard"
+        }
+      }
+    },
+    "turn2": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-github-request-id": "DC0D:20945F:9D040B:A240D8:6B1195BD",
+        "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+        "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.8&rst=2027-01-01T00%3A00%3A00Z&totRem=1437.1",
+        "x-request-id": "15ccd81f-6003-4a0d-9aed-7887e82ddd8b"
+      },
+      "body": {
+        "container": null,
+        "content": [
+          {
+            "text": "It's 18°C and sunny in Paris right now.",
+            "type": "text"
+          }
+        ],
+        "copilot_usage": {
+          "token_details": [
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 10000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 432,
+              "token_type": "input"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 1000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_read"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 12500000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_write"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 50000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 19,
+              "token_type": "output"
+            }
+          ],
+          "total_nano_aiu": 5270000
+        },
+        "diagnostics": null,
+        "id": "msg_011Chf6GPGQrzKGfLfnp4iGz",
+        "model": "claude-haiku-5-5",
+        "role": "assistant",
+        "stop_details": null,
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "inference_geo": "global",
+          "input_tokens": 432,
+          "output_tokens": 19,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "speed": "standard"
+        }
+      }
+    }
+  },
+  "thinking": {
+    "budgetOnHaiku45": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-github-request-id": "DC20:356226:970347:9C3AA3:6B1195BD",
+        "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+        "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.8&rst=2027-01-01T00%3A00%3A00Z&totRem=1437.1",
+        "x-request-id": "b5f3c4b5-0464-4fec-851e-9001527941b7"
+      },
+      "body": {
+        "container": null,
+        "content": [
+          {
+            "signature": "EuADCtABCBQYAipAplAi5ndtKFJmSWCu0DAJ3JZ3n5z1SKZY2VUJzaX4+vQlke/TQYPtshRSyDNQKc7ZzIVtmsuN4YWQ99rwOGBxQjIZY2xhdWRlLWhhaWt1LTQtNS0yMDI1MTAwMTgAQgh0aGlua2luZ1okY2VkMWY5OGUtMGI1MS00NjEwLTgyODItNGU1ZDg4Mzg0NTc0chDM7BqyeEcdX0DmuhEiVp9NiAEBmgEbChljbGF1ZGUtaGFpa3UtNC01LTIwMjUxMDAxqAG/q8bYBrABAhIMs3K3wC///E2CcvcZGgwlbWj3fYzoLY5tJ+giMGce+AdU9UbTNWNm7Zm4W7iC//bIyba21r7MEQcoXs4jayB+KtBaFGwjauEfr1+dUiq8AajX88yauwKHsWcFwPZpN6TnU91A87PblEzYHHZlfmlNBD152fK39E4sC5qBEMnWbWwE8go3+jAvXfg+d8AbPdplNDffubemPPal3S6UsOH4Jan7GDijwgJKHhFjuT5PBPqA7cbM/WbNzurxMcqL4wkYJucWUbJhiTgorlt7IRsY52dR1GLhgYoZHD6UdwQ8xd1WJggaOhA05NzxSaStkzs/s1kEQGhWCLihR7uFUZs1DJOGWWjy72HkWiAJGAE=",
+            "thinking": "17 * 23 = ?\n\nI can calculate this:\n17 * 23 = 17 * (20 + 3)\n= 17 * 20 + 17 * 3\n= 340 + 51\n= 391\n\nOr another way:\n17 * 23 = (10 + 7) * 23\n= 10 * 23 + 7 * 23\n= 230 + 161\n= 391",
+            "type": "thinking"
+          },
+          {
+            "text": "17 × 23 = **391**",
+            "type": "text"
+          }
+        ],
+        "copilot_usage": {
+          "token_details": [
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 100000000000,
+              "model": "claude-haiku-4.5",
+              "token_count": 43,
+              "token_type": "input"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 10000000000,
+              "model": "claude-haiku-4.5",
+              "token_count": 0,
+              "token_type": "cache_read"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 125000000000,
+              "model": "claude-haiku-4.5",
+              "token_count": 0,
+              "token_type": "cache_write"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 500000000000,
+              "model": "claude-haiku-4.5",
+              "token_count": 133,
+              "token_type": "output"
+            }
+          ],
+          "total_nano_aiu": 70800000
+        },
+        "diagnostics": null,
+        "id": "msg_011Chf6GS26pQk2yMDu9EKkh",
+        "model": "claude-haiku-4-5-20251001",
+        "role": "assistant",
+        "stop_details": null,
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "inference_geo": "not_available",
+          "input_tokens": 43,
+          "output_tokens": 133,
+          "output_tokens_details": {
+            "thinking_tokens": 118
+          },
+          "speed": "standard"
+        }
+      }
+    },
+    "budgetOnHaiku55": {
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "x-github-request-id": "DC0D:20945F:9D1F63:A25D11:6B1195BE",
+        "x-request-id": "881a6d68-1973-4cb6-a5d0-dd518fd00881"
+      },
+      "body": {
+        "type": "error",
+        "error": {
+          "type": "invalid_request_error",
+          "message": "\"thinking.type.enabled\" is not supported for this model. Use \"thinking.type.adaptive\" and \"output_config.effort\" to control thinking behavior."
+        },
+        "request_id": "req_011Chf6GYTZ65wuyEupai3yo"
+      }
+    },
+    "adaptiveOnHaiku55": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-github-request-id": "DC20:356226:97199E:9C51BC:6B1195C0",
+        "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+        "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+        "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.7&rst=2027-01-01T00%3A00%3A00Z&totRem=1437.0",
+        "x-request-id": "3b707a7e-6a26-44da-97b8-c3078fbfcd31"
+      },
+      "body": {
+        "container": null,
+        "content": [
+          {
+            "text": "17 × 23 = 391\n\nCheck: 17 × 20 = 340, and 17 × 3 = 51, so 340 + 51 = 391.",
+            "type": "text"
+          }
+        ],
+        "copilot_usage": {
+          "token_details": [
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 10000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 15,
+              "token_type": "input"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 1000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_read"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 12500000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 0,
+              "token_type": "cache_write"
+            },
+            {
+              "batch_size": 1000000,
+              "cost_per_batch": 50000000000,
+              "model": "claude-haiku-5.5",
+              "token_count": 50,
+              "token_type": "output"
+            }
+          ],
+          "total_nano_aiu": 2650000
+        },
+        "diagnostics": null,
+        "id": "msg_011Chf6GZezdFEKajDD5Gk3Z",
+        "model": "claude-haiku-5-5",
+        "role": "assistant",
+        "stop_details": null,
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "inference_geo": "global",
+          "input_tokens": 15,
+          "output_tokens": 50,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "speed": "standard"
+        }
+      }
+    }
+  },
+  "caching": {
+    "first": {
+      "status": 200,
+      "usage": {
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 11798
+        },
+        "cache_creation_input_tokens": 11798,
+        "cache_read_input_tokens": 0,
+        "inference_geo": "global",
+        "input_tokens": 16,
+        "output_tokens": 4,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "speed": "standard"
+      },
+      "copilot_usage": {
+        "token_details": [
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 10000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 16,
+            "token_type": "input"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 1000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 0,
+            "token_type": "cache_read"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 12500000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 11798,
+            "token_type": "cache_write"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 50000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 4,
+            "token_type": "output"
+          }
+        ],
+        "total_nano_aiu": 147835000
+      }
+    },
+    "second": {
+      "status": 200,
+      "usage": {
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 11798,
+        "inference_geo": "global",
+        "input_tokens": 16,
+        "output_tokens": 4,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "speed": "standard"
+      },
+      "copilot_usage": {
+        "token_details": [
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 10000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 16,
+            "token_type": "input"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 1000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 11798,
+            "token_type": "cache_read"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 12500000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 0,
+            "token_type": "cache_write"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 50000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 4,
+            "token_type": "output"
+          }
+        ],
+        "total_nano_aiu": 12158000
+      }
+    }
+  },
+  "image": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-github-request-id": "DC0D:20945F:9D3DCD:A27CB2:6B1195C1",
+      "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+      "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.7&rst=2027-01-01T00%3A00%3A00Z&totRem=1436.9",
+      "x-request-id": "2e90275f-e65e-4e10-acb7-7a1828e16caf"
+    },
+    "body": {
+      "container": null,
+      "content": [
+        {
+          "text": "Red",
+          "type": "text"
+        }
+      ],
+      "copilot_usage": {
+        "token_details": [
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 10000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 24,
+            "token_type": "input"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 1000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 0,
+            "token_type": "cache_read"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 12500000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 0,
+            "token_type": "cache_write"
+          },
+          {
+            "batch_size": 1000000,
+            "cost_per_batch": 50000000000,
+            "model": "claude-haiku-5.5",
+            "token_count": 4,
+            "token_type": "output"
+          }
+        ],
+        "total_nano_aiu": 440000
+      },
+      "diagnostics": null,
+      "id": "msg_011Chf6Gj3J73KJMTgtMV2cF",
+      "model": "claude-haiku-5-5",
+      "role": "assistant",
+      "stop_details": null,
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "inference_geo": "global",
+        "input_tokens": 24,
+        "output_tokens": 4,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "speed": "standard"
+      }
+    }
+  },
+  "modelIds": {
+    "claude-haiku-5-5": {
+      "status": 200,
+      "model": "claude-haiku-5-5"
+    },
+    "claude-haiku-4-5": {
+      "status": 200,
+      "model": "claude-haiku-4-5-20251001"
+    },
+    "claude-haiku-4-5-20251001": {
+      "status": 200,
+      "model": "claude-haiku-4-5-20251001"
+    },
+    "claude-haiku-4.5": {
+      "status": 200,
+      "model": "claude-haiku-4-5-20251001"
+    },
+    "claude-haiku-5.5": {
+      "status": 200,
+      "model": "claude-haiku-5-5"
+    }
+  },
+  "countTokens": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-github-request-id": "DC0D:20945F:9D66F9:A2A71B:6B1195C5",
+      "x-request-id": "b608f681-bd70-428b-9ee8-5e33659a4344"
+    },
+    "body": {
+      "input_tokens": 10
+    }
+  },
+  "usage": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-github-request-id": "DC20:356226:97640C:9C9E8D:6B1195C5",
+      "x-quota-snapshot-cfi_overage": "ent=0&ov=0.0&ovPerm=false&rem=0.0&rst=2027-01-01T00%3A00%3A00Z&totRem=0.0",
+      "x-quota-snapshot-chat": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-completions": "ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2027-01-01T00%3A00%3A00Z&totRem=-1",
+      "x-quota-snapshot-premium_interactions": "ent=1500&ov=0.0&ovPerm=false&rem=95.7&rst=2027-01-01T00%3A00%3A00Z&totRem=1436.9",
+      "x-request-id": "9284abac-4dcf-45f4-a1f1-4a193d2ab6b0"
+    },
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 18,
+      "output_tokens": 4,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "speed": "standard"
+    },
+    "copilot_usage": {
+      "token_details": [
+        {
+          "batch_size": 1000000,
+          "cost_per_batch": 10000000000,
+          "model": "claude-haiku-5.5",
+          "token_count": 18,
+          "token_type": "input"
+        },
+        {
+          "batch_size": 1000000,
+          "cost_per_batch": 1000000000,
+          "model": "claude-haiku-5.5",
+          "token_count": 0,
+          "token_type": "cache_read"
+        },
+        {
+          "batch_size": 1000000,
+          "cost_per_batch": 12500000000,
+          "model": "claude-haiku-5.5",
+          "token_count": 0,
+          "token_type": "cache_write"
+        },
+        {
+          "batch_size": 1000000,
+          "cost_per_batch": 50000000000,
+          "model": "claude-haiku-5.5",
+          "token_count": 4,
+          "token_type": "output"
+        }
+      ],
+      "total_nano_aiu": 380000
+    }
+  },
+  "_requestCount": "see FINDINGS.md",
+  "betas": {
+    "all": {
+      "status": 200
+    },
+    "individual": {
+      "claude-code-20250219": {
+        "status": 200
+      },
+      "oauth-2025-04-20": {
+        "status": 200
+      },
+      "interleaved-thinking-2025-05-14": {
+        "status": 200
+      },
+      "context-management-2025-06-27": {
+        "status": 200
+      },
+      "prompt-caching-scope-2026-01-05": {
+        "status": 200
+      },
+      "effort-2025-11-24": {
+        "status": 200
+      },
+      "advanced-tool-use-2025-11-20": {
+        "status": 200
+      },
+      "structured-outputs-2025-12-15": {
+        "status": 200
+      },
+      "per-turn-control-2026-07-01": {
+        "status": 200
+      },
+      "thinking-display-updates-2026-08-18": {
+        "status": 200
+      },
+      "context-1m-2025-08-07": {
+        "status": 200
+      },
+      "redact-thinking-2026-02-12": {
+        "status": 200
+      },
+      "task-budgets-2026-03-13": {
+        "status": 200
+      },
+      "fast-mode-2026-02-01": {
+        "status": 200
+      },
+      "extended-cache-ttl-2025-04-11": {
+        "status": 200
+      },
+      "fine-grained-tool-streaming-2025-05-14": {
+        "status": 200
+      }
+    }
+  },
+  "betaExtras": {
+    "bogusBeta": {
+      "status": 200
+    },
+    "allBetasHaiku45": {
+      "status": 200
+    },
+    "contextManagementWithBeta": {
+      "status": 200
+    },
+    "contextManagementNoBeta": {
+      "status": 400,
+      "error": {
+        "type": "error",
+        "error": {
+          "type": "invalid_request_error",
+          "message": "context_management: Extra inputs are not permitted"
+        },
+        "request_id": "req_011Chf6KNAmpgSBJz5LeehB5"
+      }
+    }
+  }
+}
