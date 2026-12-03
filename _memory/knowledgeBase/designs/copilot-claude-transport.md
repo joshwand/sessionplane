@@ -1,7 +1,8 @@
 # Copilot inference for Claude sessions
 
 Status: proposed, awaiting user approval (TASK-159.1). No code exists. Parent task
-TASK-159; implementation subtasks TASK-159.2 to 159.5 (section 9).
+TASK-159; implementation subtasks TASK-159.3 to 159.5 and a proposed TASK-159.6 (section 9).
+TASK-159.2's probe results are folded in.
 
 A Claude session keeps the Claude Agent SDK harness, the `claude` binary and the
 Claude transcript format. Only inference moves: the SDK talks to a daemon-owned
@@ -9,11 +10,14 @@ loopback proxy, and the proxy forwards to GitHub Copilot's API (CAPI) Messages
 endpoint with the user's GitHub OAuth token, so the turn is billed to the user's
 Copilot plan. No Anthropic credential is needed.
 
-Evidence: the 2026-12-01 probe and the VS Code agent host source at commit
-`b7d728f0b7a26ae9d9a749481e2b1b8ab64a60d5`, both summarised in
+Evidence: the 2026-12-01 probe, the TASK-159.2 CAPI probe (`spikes/copilot-capi/`,
+individual plan, Haiku 4.5 and 5.5 only) and the VS Code agent host source at commit
+`b7d728f0b7a26ae9d9a749481e2b1b8ab64a60d5`, all summarised in
 [GitHub Copilot facts](../reference/github-copilot.md). Markers: **[V]** observed
-by the probe; **[R]** read in VS Code's MIT agent host source, not run by us;
-**[A]** design assumption, to be confirmed by TASK-159.2 or during implementation.
+by a probe; **[R]** read in VS Code's MIT agent host source, not run by us;
+**[A]** design assumption, to be confirmed during implementation. A [V] result holds
+for the models and plan probed; Sonnet, Opus, Fable and business or enterprise plans
+are untested.
 
 ## Relationship to the Copilot provider (TASK-160)
 
@@ -33,9 +37,12 @@ A user can use either feature without the other.
 
 Shared decisions:
 
-- **Units.** Both report Copilot cost in AI credits (AIC) and leave `ModelPricing`
-  empty, because `ModelPricing` is USD per million tokens and Copilot does not
-  report dollars.
+- **Units.** Both report Copilot cost in GitHub AI credits. GitHub's published
+  pricing values one credit at $0.01 and 1e9 nano-AIU at one credit [V], so a
+  credit price per million tokens converts exactly to the USD `ModelPricing` field.
+  TASK-159.5 fills `ModelPricing` that way and shows credits beside it. TASK-160.10
+  left `ModelPricing` empty before the rate was confirmed; that choice can now be
+  revisited.
 - **Status vocabulary.** Availability uses the same states as TASK-160's
   `CopilotAvailability` (`available`, `signed-out`, `error`, plus `no-copilot` for an
   account without a Copilot plan). TASK-160's type is only on `task-160-integration`;
@@ -122,29 +129,43 @@ gh CLI reader). `provider-profile.ts` gains one branch for the Copilot transport
 - GitHub Enterprise Server and data-residency hosts (`*.ghe.com`) are out of scope
   for the first version: discovery always uses `api.github.com`.
 
-### Request rewriting
+### Request and response bodies
 
-The proxy changes as little as possible. It reads the JSON body (Claude Code
-request bodies are bounded by the context window, so buffering is acceptable),
-applies these edits and forwards it:
+The proxy does not edit request or response bodies. It buffers the JSON body
+(Claude Code request bodies are bounded by the context window) so a 401 can be
+retried, and forwards it unchanged. Messages, string or block `system`, tools,
+`thinking`, `output_config`, `cache_control`, images, `metadata` and `stream` all
+pass through; string `system`, tool round trips, prompt caching and base64 image
+input all worked through CAPI [V].
 
-1. **Model ID.** The SDK sends dashed IDs (`claude-haiku-4-5`); CAPI lists dotted
-   ones (`claude-haiku-4.5`) [V]. The proxy builds a two-way table from the CAPI
-   catalog: each catalog ID's SDK form replaces dots with dashes. A request model
-   found in the table is rewritten; one that is not is forwarded unchanged, so
-   CAPI's own error reaches the user. The proxy does not guess at unknown IDs with
-   a pattern. Whether CAPI accepts dashed IDs directly is a TASK-159.2 question; if
-   it does, the request rewrite stays anyway so the catalog lookup also validates
-   the model.
-2. **`system`.** A string `system` becomes a one-element text-block array, as VS
-   Code does [R]. Whether CAPI rejects the string form is unprobed [A].
-3. Everything else (messages, tools, `thinking`, `cache_control`, images,
-   `metadata`, `stream`) passes through unchanged.
+**Model ID: no rewriting.** CAPI accepts dashed (`claude-haiku-4-5`), dated
+(`claude-haiku-4-5-20251001`) and dotted (`claude-haiku-4.5`) IDs, and reports the
+dashed form in responses [V]. The SDK's own IDs therefore work as sent, and the proxy
+leaves `model` alone in both directions. VS Code's two-way mapping table [R] is not
+reproduced. The trade-off:
 
-In responses, `message.model` is mapped back to SDK form when it is a dotted
-catalog ID, in the non-streaming body and in the `message_start` SSE event. The
-probe's response already carried a dashed, dated ID (`claude-haiku-4-5-20251001`)
-[V], which is left as it is.
+- Rewriting through a table built from the CAPI catalog would let the proxy refuse a
+  disabled or unknown model before sending, with a SessionPlane message, and would
+  survive CAPI dropping dashed IDs later.
+- It would also make every request depend on a fresh catalog, add code that has to
+  be kept in step with the catalog, and change nothing the user sees while dashed IDs
+  are accepted. CAPI's own error for a disabled model reaches the session through the
+  error path below.
+
+If CAPI stops accepting dashed IDs, the fix is a request-side lookup in the catalog
+the proxy already fetches for `/v1/models`. The catalog's dotted IDs are still
+converted to dashed form for `/v1/models` and the model picker, so the picker shows
+the IDs CAPI reports back.
+
+**`system`: no conversion.** CAPI accepts a string `system` [V], so VS Code's
+conversion to a text-block array [R] is not reproduced.
+
+**Thinking style is not translated.** Haiku 4.5 accepts `thinking.type: enabled`
+with `budget_tokens`; Haiku 5.5 rejects that with a 400 and needs
+`thinking.type: adaptive` plus `output_config.effort` [V]. Claude Code chooses the
+thinking style for the model it is running. The proxy does not rewrite one style into the other, which would change what the
+user asked for. Whether Claude Code's choice matches each Copilot model is checked in
+the TASK-159.4 live test [A].
 
 ### Headers
 
@@ -155,59 +176,77 @@ forwarded:
 | --- | --- |
 | `Authorization` | `Bearer <GitHub token>`; the SDK's `Authorization` and `x-api-key` are dropped |
 | `anthropic-version` | forwarded verbatim |
-| `anthropic-beta` | filtered (below); omitted when nothing survives |
+| `anthropic-beta` | forwarded verbatim (below) |
 | `Content-Type`, `Accept` | forwarded |
-| `X-GitHub-Api-Version` | `2026-01-09` [R], a named constant |
+| `X-GitHub-Api-Version` | `2026-01-09`, a named constant. Required: without it CAPI answers 400 "invalid apiVersion" [V] |
 | `X-Request-Id` | fresh UUID per request, also logged |
-| `OpenAI-Intent`, `X-Interaction-Type` | `messages-proxy` [R]; describe the request kind. Kept only if TASK-159.2 shows CAPI needs them [A] |
 | `User-Agent` and identity headers | section 5 |
 
-`Copilot-Integration-Id` and `Editor-Version` are never sent (section 5).
+`OpenAI-Intent` and `X-Interaction-Type`, which VS Code sends [R], are optional
+[V] and are not sent. `Copilot-Integration-Id` and `Editor-Version` are never sent
+(section 5).
 
 ### anthropic-beta policy
 
-- Allowlist of beta families, a named constant: `interleaved-thinking`,
-  `context-management`, `advanced-tool-use`, `per-turn-control`,
-  `thinking-display-updates` [R]. A beta value is kept when it is one of these
-  family names followed by a date suffix; all others are dropped.
-- Dropped names (never values of other headers) are logged at debug level once per
-  session, so a missing feature can be traced to the filter.
-- TASK-159.2 records whether CAPI rejects unknown betas and whether betas outside the
-  list (for example 1M context or prompt-caching scope betas) work. The list is
-  updated from that evidence; the default stays allowlist-based, because an
-  unknown beta rejected by CAPI would fail every turn.
+**Forward every beta unchanged.** CAPI accepted every beta the probe sent, including
+the 16 that Claude Code sends and an invented name, and ignores unknown ones; real
+betas are honoured and gate body fields (`context_management` without its beta is a
+400) [V]. The trade-off against VS Code's allowlist of dated families [R]:
+
+- An allowlist protects against CAPI later rejecting a beta it does not know, and
+  limits the proxy to features someone has checked.
+- It also breaks requests today: Claude Code sends a body field and the beta that
+  enables it together, so stripping the beta while the field stays turns a working
+  request into a 400. Every new Claude Code beta would need a SessionPlane release
+  before it worked.
+
+The proxy keeps a named denylist constant, empty by default, as the remedy if CAPI
+starts rejecting a specific beta. A 400 whose error names a beta is logged with the
+beta names (header names and beta names only, never other values) so the denylist
+entry is easy to identify. This was tested on one individual plan with Haiku models;
+business and enterprise plans may differ.
 
 ### count_tokens
 
-Claude Code calls `count_tokens` for some context accounting. The first version
-forwards `POST /v1/messages/count_tokens` to `{api}/v1/messages/count_tokens` with
-the same rewriting if TASK-159.2 finds that CAPI serves it. If CAPI does not, the
-proxy returns 501 with an Anthropic `api_error` envelope, as VS Code does [R]. The
-proxy never estimates a token count itself. TASK-159.2 also records how Claude Code
-behaves on a 501 (whether `/context` and auto-compaction still work).
+`POST /v1/messages/count_tokens` is forwarded to `{api}/v1/messages/count_tokens`
+with the same header handling; CAPI returns 200 [V]. Only VS Code's proxy answers
+501 [R]. Errors follow the same path as `/v1/messages`. The proxy never estimates a
+token count itself.
 
 ### Streaming
 
-- When the request has `stream: true`, the proxy relays the upstream SSE stream. It
-  parses frames only to rewrite `message_start` and to capture usage (below); every
-  other frame is written through byte for byte, in order.
+- When the request has `stream: true`, the proxy relays the upstream SSE stream
+  frame by frame, in order. It parses frames only to capture usage (below) and to
+  find the stream's end; every other frame is written through byte for byte.
+- CAPI ends a stream with a literal `data: [DONE]` line after `message_stop` [V].
+  That line is not part of Anthropic's SSE format and its data is not JSON, so the
+  proxy drops it and ends the response. Whether the SDK would tolerate it is not
+  tested and does not need to be. A `[DONE]` that arrives before `message_stop`
+  is treated as a truncated stream (Errors, below).
 - The proxy honours back-pressure (waits for `drain`), disables Nagle on the
   response socket, and aborts the upstream request when the SDK closes the
   connection.
 - No total timeout applies to a stream: long thinking turns are legitimate, and the
   SDK has its own timeout and abort. A connect and response-header timeout of 60 s
   (named constant) guards a hung upstream.
+- Streaming combined with tool use or thinking has not been probed; each worked on
+  its own [V].
 
 ### Errors
 
 - **Before response headers are sent:** upstream non-2xx responses are passed back
-  with their status. If the body is an Anthropic error envelope it is forwarded
-  as is; otherwise the proxy wraps it in one (`api_error`, message without tokens
-  or URLs). Transport failures become 502 `api_error`.
+  with their status. CAPI uses three error body shapes [V]: Anthropic envelopes
+  for body validation, a CAPI shape `{"error": {message, code, param, type}}` for
+  model checks, and plain text for a bad API version. An Anthropic envelope is
+  forwarded as is. The CAPI shape is converted to an Anthropic envelope that keeps
+  CAPI's `message` and appends its `code` (for example `model_not_supported`), so
+  the session error banner names the reason. Anything else is wrapped as
+  `api_error` with the text, without tokens or URLs. Transport failures become 502
+  `api_error`.
 - **After headers are sent:** an upstream `event: error` frame is relayed
-  unchanged. A transport failure mid-stream is reported as one synthesised
-  `event: error` frame (`api_error`, "Copilot connection lost") and the response
-  ends.
+  unchanged. A transport failure mid-stream, or an upstream end without
+  `message_stop`, is reported as one synthesised `event: error` frame (`api_error`,
+  "Copilot connection lost") and the response ends.
 - **401 from CAPI:** the proxy drops the discovery cache entry and asks the
   credential holder for a fresh token (section 3). If the token changed, it retries
   the request once; the body is buffered, and nothing has reached the SDK yet. If
@@ -216,8 +255,9 @@ behaves on a 501 (whether `/context` and auto-compaction still work).
   is no longer valid; sign in again from SessionPlane") and reports `signed-out` to
   the daemon status.
 - **403 from CAPI:** drop the discovery cache entry, no retry, return 403
-  `permission_error` with CAPI's reason when present (account lacks Copilot, model
-  disabled by policy, or quota exhausted) [A: shapes unprobed].
+  `permission_error` with CAPI's reason when present (account lacks Copilot, or
+  quota exhausted) [A: no 403 or 429 was observed, so their bodies are unknown].
+  Disabled and unsupported models come back as 400 in the CAPI shape [V].
 - **429 and 5xx:** passed through. The SDK already retries these; the proxy does
   not add its own retries.
 - The runner's existing failure diagnostics (failed result text, HTTP status) carry
@@ -225,11 +265,14 @@ behaves on a 501 (whether `/context` and auto-compaction still work).
 
 ### Usage capture
 
-CAPI responses carry `copilot_usage` with `total_nano_aiu` [V]. The proxy reads it
-from the non-streaming body, or from whichever SSE event carries it [A: unprobed for
-streams], and adds it to an in-memory per-session total keyed by the session ID
-from the credential map. The body still reaches the SDK unchanged; the SDK ignores
-unknown fields. Surfacing the total is TASK-159.5.
+CAPI reports `usage` and `copilot_usage` (with `total_nano_aiu`) in the
+non-streaming body and, for streams, in the final `message_delta` event [V]. The
+proxy reads `total_nano_aiu` from there and adds it to an in-memory per-session
+total keyed by the session ID from the credential map. The body still reaches the
+SDK unchanged; the SDK ignores unknown fields. 1e9 nano-AIU is one GitHub AI credit,
+and GitHub's published pricing values a credit at $0.01 [V]. Surfacing the total is
+TASK-159.5.
+
 
 ## 3. GitHub token source and lifetime
 
@@ -304,10 +347,42 @@ therefore event-driven:
   adapter (TASK-159.5). Canonical names are the dotted CAPI IDs, which already match
   `CANONICAL_MODELS.claudeHaiku45` and the dotted style used elsewhere, so fallback
   translation between this profile and the Anthropic preset works.
-- Claude Code makes background requests (titles, summaries) on its small fast model.
-  If that model is disabled on the user's plan those requests fail. Which IDs the
-  CLI sends, and whether `ANTHROPIC_DEFAULT_HAIKU_MODEL` must point at an enabled
-  model, is a TASK-159.2 question. The proxy never swaps in a different model without telling the user.
+- **Default models come from the catalog, through the SDK environment.** Claude
+  Code's built-in default IDs fail on CAPI: `claude-sonnet-4-5` is
+  `model_not_supported`, `claude-sonnet-4-6` is `model_deprecated`,
+  `claude-opus-5` and `claude-opus-5-5` are disabled by policy on the probed plan,
+  and `claude-opus-4-5` is `model_not_available_for_integrator` because no
+  `Copilot-Integration-Id` is sent [V]. Agent SDK 0.3.283 honours
+  `ANTHROPIC_SMALL_FAST_MODEL` and `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` [V].
+  So for this transport `resolveProfile` sets:
+  - `ANTHROPIC_MODEL` (through the existing primary model) and
+    `CLAUDE_CODE_SUBAGENT_MODEL` from the profile, as for other profiles;
+  - `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
+    `ANTHROPIC_DEFAULT_HAIKU_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` to models the
+    CAPI catalog lists as enabled for `/v1/messages`, in dashed form.
+
+  The profile stores one model per slot. When the preset is first set up, each slot
+  defaults to an enabled catalog model of the same family, taken in catalog order;
+  the user can change any slot in the profile settings. A family with no enabled
+  model leaves its variable unset, so choosing that alias fails with CAPI's own
+  error. The small fast model (titles, summaries and other background requests)
+  defaults to the enabled Haiku model; if none is enabled it falls back to the
+  profile's primary model, and the profile settings say so, because otherwise every
+  background request would fail.
+
+  Why the environment and not a proxy rewrite: the environment makes Claude Code
+  request, display and record in the transcript the model that actually runs. A
+  proxy rewrite would let the transcript and the `/model` display name one model
+  while another answered, which is the silent substitution the profile system
+  avoids elsewhere. The environment is enough because Claude Code reads it for every
+  built-in alias [V]; the proxy needs no model logic.
+- **Integrator-gated models.** Some models are available only to registered
+  integrators (`model_not_available_for_integrator` on `claude-opus-4-5`) [V].
+  SessionPlane will not send an integration ID it does not own (section 5), so those
+  models are unavailable. If CAPI's `/models` lists them as enabled, the catalog
+  adapter cannot tell them apart in advance; a 400 with that code marks the model
+  unavailable in the daemon's catalog cache for the rest of the daemon run, and the
+  picker shows it as "not available to third-party clients" (TASK-159.5) [A].
 - The Copilot profile is excluded from quota fallback chains in the first version:
   Copilot quota errors are unclassified [A].
 
@@ -351,71 +426,78 @@ therefore event-driven:
 
 ## 7. Verified and assumed facts
 
+[V] facts were observed on one individual plan with Haiku 4.5 and 5.5 unless the row
+says otherwise.
+
 | Fact | Status |
 | --- | --- |
-| CAPI serves `/v1/messages` in Anthropic format with a GitHub OAuth bearer, no session-token exchange | [V] non-streaming, one model |
+| CAPI serves `/v1/messages` in Anthropic format with a GitHub OAuth bearer, no session-token exchange | [V] |
 | Both gh CLI and VS Code sign-in tokens (`read:user`, `user:email`) work | [V] |
 | `copilot_internal/user` returns `endpoints.api` | [V] |
 | An accurate SessionPlane user agent without `Copilot-Integration-Id` is accepted | [V] |
+| Some models are refused without an integration ID (`model_not_available_for_integrator`) | [V] `claude-opus-4-5` |
 | `{api}/models` lists Claude models with `supported_endpoints` and policy state | [V] |
-| Responses carry `copilot_usage` with `total_nano_aiu` | [V] non-streaming |
-| Dotted model IDs required; dashed rejected | [R] VS Code rewrites; rejection unprobed |
-| String `system` must become a block array | [R] VS Code converts; requirement unprobed |
-| Beta allowlist contents | [R] |
-| Intent and API-version headers needed | [R] sent by VS Code; necessity unprobed |
-| CAPI has no `count_tokens` | [R] VS Code returns 501; CAPI unprobed |
+| Streaming SSE works and ends with a non-JSON `data: [DONE]` line | [V] |
+| `usage` and `copilot_usage` arrive in the final `message_delta` of a stream | [V] |
+| Tool round trips, `cache_control` and base64 images work | [V] |
+| `budget_tokens` thinking works on Haiku 4.5, rejected on Haiku 5.5 (needs adaptive plus `output_config.effort`) | [V] |
+| Dashed, dated and dotted model IDs are accepted; responses report dashed IDs | [V] |
+| String `system` is accepted | [V] |
+| Every `anthropic-beta` value is accepted; unknown ones are ignored; real ones gate body fields | [V] |
+| `count_tokens` returns 200 | [V] |
+| `X-GitHub-Api-Version` is required; intent headers are optional | [V] |
+| 1e9 nano-AIU is one AI credit, worth $0.01 | [V] with GitHub's published pricing |
+| Agent SDK honours `ANTHROPIC_SMALL_FAST_MODEL` and `ANTHROPIC_DEFAULT_*_MODEL` | [V] SDK 0.3.283 |
+| Claude Code's built-in default model IDs are refused by CAPI | [V] |
+| 400 bodies come in Anthropic, CAPI and plain-text shapes | [V] |
 | 30-minute discovery TTL; 401/403 invalidation | [R] |
-| SSE, tools, thinking, `cache_control`, images pass through | [R] VS Code passes them; unprobed by us |
-| Error codes for a non-Copilot account, disabled model, exhausted quota | [A] |
+| 403 and 429 bodies; status codes for a non-Copilot account | [A] none observed |
+| Streaming combined with tools or thinking | [A] each tested alone |
+| Sonnet, Opus and Fable calls; business and enterprise plans | [A] untested |
 | GitHub tokens from both sources have no timed expiry | [A] |
 
 ## 8. Open questions
 
-Depending on the TASK-159.2 probe:
+To settle during implementation (TASK-159.4 live test or the subtask that meets them):
 
-1. Does streaming SSE work, and in which event does `copilot_usage` appear?
-2. Do tool use, extended thinking (including interleaved thinking), `cache_control`
-   and image input work unchanged?
-3. Are dashed model IDs and a string `system` rejected? With what error bodies?
-4. Which `anthropic-beta` values are rejected, and is the rejection per value or for
-   the whole request? Do the 1M-context and other current Claude Code betas work?
-5. Does CAPI serve `count_tokens`? How does Claude Code behave when it gets 501?
-6. Are `OpenAI-Intent` and `X-Interaction-Type` required?
-7. What is the relationship between `total_nano_aiu` and AI credits (1e9 nano-AIU
-   per credit is the working assumption from the haiku-4.5 price match), and what
-   is a credit worth in dollars from a primary source?
-8. What do CAPI's 403 and 429 bodies look like for a disabled model, a non-Copilot
-   account and exhausted premium requests?
-9. Which model IDs does Claude Code send for background requests, and what happens
-   when that model is disabled?
+1. What do CAPI's 403 and 429 bodies look like for a non-Copilot account and for
+   exhausted credits?
+2. Does streaming work combined with tool use and with thinking in one turn?
+3. Does Claude Code pick the thinking style (`budget_tokens` or adaptive) that each
+   Copilot model accepts?
+4. Does `/models` mark integrator-gated models, or do they only show up as a 400?
 
 For the user:
 
-10. Token source: is VS Code sign-in as the default, with gh CLI as an opt-in
-    alternative and no automatic fallback, acceptable?
-11. Should a session be pinned to the GitHub account it started with, refusing
-    requests after the daemon's account changes, or follow the current account as
-    proposed?
-12. Should the Copilot profile be allowed as a quota-fallback target once Copilot
-    quota errors are classified, or stay excluded?
+5. Token source: is VS Code sign-in as the default, with gh CLI as an opt-in
+   alternative and no automatic fallback, acceptable?
+6. Should a session be pinned to the GitHub account it started with, refusing
+   requests after the daemon's account changes, or follow the current account as
+   proposed?
+7. Should the Copilot profile be allowed as a quota-fallback target once Copilot
+   quota errors are classified, or stay excluded?
+8. When no Haiku model is enabled, is it acceptable for background requests to use
+   the profile's primary model (section 4)?
 
 ## 9. Subtasks and proposed scope changes
 
 | Subtask | Current scope | Proposed change |
 | --- | --- | --- |
-| TASK-159.2 probe | streaming, tools, thinking, caching, images, dashed IDs, betas, units | Add questions 5, 6, 8 and 9 from section 8, and the string-`system` check. It still needs the user to run it or grant permission to use their token. |
-| TASK-159.3 proxy | listener, auth, forwarding, `/v1/models`, count_tokens, 401/403, tests | Narrow to the proxy core against a fake upstream: listener and Host/Origin checks, per-session credentials, routes, ID mapping, beta and header filtering, SSE relay with `message_start` rewrite, error mapping, usage capture. |
-| New TASK-159.6 (proposed) | none | Daemon CAPI client and credential plumbing: `GitHubCredentialHolder`, gh CLI reader, `copilotInference.setCredential` and `credentialNeeded` RPCs, discovery cache with invalidation, CAPI catalog for `/v1/models`, the 401 refresh-and-retry path, the feature flag, the `copilot-proxy` transport in `provider-profile.ts`, and daemon status. Depends on 159.3. Splitting keeps each brief near 40 tool calls. |
-| TASK-159.4 extension | preset, sign-in, repair message, live turn with tools | Add: the machine-scoped enable and token-source settings, the risk notice with versioned acceptance, the trusted-workspace rule, the "(unofficial)" labelling, and the user documentation for providers. Depends on 159.6 instead of 159.3 directly. |
-| TASK-159.5 catalog and usage | enabled models, disabled with reason, per-session credits | Add: a `models.discover` adapter for the preset; a protocol field for per-session Copilot usage; showing disabled models needs a disabled field on `ModelChoice` (the same gap TASK-160 records), so the subtask either adds it or hides disabled models and says so. Units are AIC, pending question 7. |
+| TASK-159.2 probe | streaming, tools, thinking, caching, images, dashed IDs, betas, units | Done as far as this design needs. The questions left in section 8 move to the TASK-159.4 live test. |
+| TASK-159.3 proxy | listener, auth, forwarding with model ID rewriting, `/v1/models`, count_tokens, 401/403, tests covering ID mapping and beta filtering | Narrow to the proxy core against a fake upstream: listener and Host/Origin checks, per-session credentials, routes including `count_tokens` forwarding, outbound header allowlist, SSE relay with `[DONE]` handling, error-shape conversion, usage capture. Drop model ID rewriting and beta filtering from its acceptance criteria and tests (sections 2 and 4). |
+| New TASK-159.6 (proposed) | none | Daemon CAPI client and credential plumbing: `GitHubCredentialHolder`, gh CLI reader, `copilotInference.setCredential` and `credentialNeeded` RPCs, discovery cache with invalidation, CAPI catalog for `/v1/models`, the 401 refresh-and-retry path, the feature flag, the `copilot-proxy` transport in `provider-profile.ts` including the default-model variables, and daemon status. Depends on 159.3. Splitting keeps each brief near 40 tool calls. |
+| TASK-159.4 extension | preset, sign-in, repair message, live turn with tools | Add: the machine-scoped enable and token-source settings, the risk notice with versioned acceptance, the trusted-workspace rule, the "(unofficial)" labelling, the per-slot default model settings, the user documentation for providers, and the section 8 questions in the live test. Depends on 159.6 instead of 159.3 directly. |
+| TASK-159.5 catalog and usage | enabled models, disabled with reason, per-session credits | Add: a `models.discover` adapter for the preset; slot defaults from the catalog; a protocol field for per-session Copilot usage; `ModelPricing` converted from credits at $0.01; marking integrator-gated models. Showing disabled models needs a disabled field on `ModelChoice` (the same gap TASK-160 records), so the subtask either adds it or hides disabled models and says so. |
 
 ## 10. Risks
 
 - **Terms.** GitHub may restrict accounts that use CAPI from third-party tools. The
   opt-in and notice (section 6) are the mitigation; there is no technical one.
 - **Endpoint drift.** CAPI is undocumented and may change headers, IDs or the
-  discovery shape without notice. The API version header and beta allowlist are
-  named constants so a fix is a one-line change.
+  discovery shape without notice. The API version header and the beta denylist are
+  named constants so a fix is a one-line change. Forwarding every beta and every
+  model ID as sent means a CAPI change shows up as a 400 in the session, with the
+  beta or model named in the log.
 - **Runner outliving the daemon.** A future runtime host (TASK-9.5) that keeps the
   `claude` process alive across a daemon restart would lose the proxy, whose port
   and credentials die with the daemon. That work must either restart Copilot
