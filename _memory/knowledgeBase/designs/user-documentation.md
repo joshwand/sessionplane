@@ -434,7 +434,8 @@ a real session and the API key.
 | `worktrees-menu` | Worktrees | cached | yes (feature branch) |
 | `chat-slash`, `chat-at-file`, `chat-model-picker`, `chat-mode-picker`, `chat-diff`, `chat-subagent` | Chat, Approvals, Claude Code | cached | no |
 | `chat-fork` | Claude Code | cached | no |
-| `settings-providers`, `settings-profile-edit`, `settings-profile-advanced`, `settings-environment`, `settings-fallback`, `settings-scope` | Settings, Authentication pages | cached | no |
+| `settings-providers`, `settings-profile-edit`, `settings-profile-advanced`, `settings-environment`, `settings-scope` | Settings, Authentication pages | cached | yes (feature branch; manifest lists only `using/settings-screen` until the authentication pages embed them) |
+| `settings-fallback` | Settings | cached | no (held until TASK-31 closes) |
 | `chat-question`, `chat-plan-review` | Approvals, Claude Code | live | no |
 | `background-dock`, `composer-work-summary` | Background work | live | no |
 | `codex-chat`, `codex-commands` | Codex | cached after a Codex recording | no |
@@ -447,8 +448,14 @@ be captured), and adds a linked worktree `feature/search-filter` to the `todo-cl
 demo project, committed with the demo git identity, so the worktree pickers have an
 existing entry. Picker shots are cropped to the quick-input widget, sidebar shots
 to the sidebar, and the context-menu shot to the sidebar plus the open menu.
-`new-session-provider` shows only the shipped profiles until a custom demo profile
-exists.
+Capture also writes a custom demo profile (`Example Gateway`, an `example.com`
+endpoint, no key, placeholder model names) and two plain environment variables into
+the scratch user settings, and one workspace override into the first demo project's
+`.vscode/settings.json`, so the scope shot shows an override beside an inherited
+value. The environment and scope shots are cropped to the table, list shots to
+their content, and the sidebar search shot uses a term whose hits stay under the
+per-session match limit. The `install-activity-icon` highlight is an outline styled
+on the page during the shot.
 
 The demo recorder covers Claude only. Codex shots need `demo-sessions.mjs` to
 record Codex sessions into the scratch Codex home, which needs a Codex sign-in or
