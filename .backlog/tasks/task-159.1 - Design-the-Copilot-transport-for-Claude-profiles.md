@@ -1,11 +1,11 @@
 ---
 id: TASK-159.1
 title: Design the Copilot transport for Claude profiles
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:09Z'
-updated_date: '2026-12-03T16:24:14Z'
+updated_date: '2026-12-03T16:26:10Z'
 labels:
   - copilot
   - design
