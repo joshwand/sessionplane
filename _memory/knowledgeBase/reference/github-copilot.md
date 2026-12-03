@@ -76,6 +76,14 @@ and 5.5). Script and raw results: `spikes/copilot-capi/` (`probe.mjs`, `FINDINGS
 | `anthropic-beta` | Every beta tested was accepted, including the 16 Claude Code sends and a made-up name; unknown betas are ignored. Betas do gate body fields: `context_management` without its beta is a 400. Filtering to an allowlist is therefore a policy choice, not a compatibility need on this plan. |
 | `/v1/messages/count_tokens` | Works (200). Only VS Code's proxy returns 501. |
 
+Request-shape checks: `system` as a string or a block array both work. `X-GitHub-Api-Version`
+is required (omitting it gives a plain-text 400 `invalid apiVersion`); `OpenAI-Intent` and
+`X-Interaction-Type` are optional. Claude Code's small-fast default is `claude-haiku-4-5`,
+which CAPI accepts. Its other embedded IDs (for example `claude-sonnet-4-5`, `claude-opus-4-5`,
+`claude-sonnet-4-6`, `claude-opus-5`) return HTTP 400 with JSON `error.code` of
+`model_not_supported`, `model_not_available_for_integrator` or `model_deprecated`, so the
+proxy must map IDs to the `/models` catalog. No 403 or 429 was observed.
+
 Pricing units: `total_nano_aiu` is the sum of `token_count * cost_per_batch / batch_size`
 over `token_details`. 1 AIU (1e9 nano-AIU) is one GitHub AI Credit, worth $0.01
 (https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing).
