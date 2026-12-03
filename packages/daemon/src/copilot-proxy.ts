@@ -18,6 +18,22 @@ export const ROUTE_MESSAGES = '/v1/messages';
 export const ROUTE_COUNT_TOKENS = '/v1/messages/count_tokens';
 export const SSE_DONE_SENTINEL = '[DONE]';
 export const CONNECTION_LOST_MESSAGE = 'Copilot connection lost';
+export const REDIRECT_MESSAGE = 'Unexpected redirect from the Copilot API';
+export const MAX_ERROR_TEXT_LENGTH = 500;
+export const REDACTED = '[redacted]';
+
+/** Upstream response headers copied back to the SDK so retry and tracing hints survive. */
+export const FORWARDED_RESPONSE_HEADERS: readonly string[] = [
+  'retry-after',
+  'request-id',
+  'x-request-id',
+  'anthropic-request-id',
+  'x-github-request-id',
+];
+
+/** Matches one SSE line terminator without splitting a CRLF pair. */
+const SSE_EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
+const SSE_FRAME_END = new RegExp(`${SSE_EOL}${SSE_EOL}`);
 
 /** Request headers copied from the SDK request to CAPI; everything else is dropped. */
 export const FORWARDED_REQUEST_HEADERS: readonly string[] = [
@@ -56,6 +72,7 @@ export interface CopilotProxyOptions {
 }
 
 export interface CopilotSessionUsage {
+  /** Successful (2xx) /v1/messages responses. */
   requests: number;
   inputTokens: number;
   outputTokens: number;
@@ -102,29 +119,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function sanitizeErrorText(text: string): string {
+  const cleaned = text
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`)
+    .replace(/\b(?:gh[opusr]_|github_pat_)[A-Za-z0-9_]+/g, REDACTED)
+    .replace(/(https?:\/\/[^\s"'<>?]*)\?[^\s"'<>]*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > MAX_ERROR_TEXT_LENGTH ? `${cleaned.slice(0, MAX_ERROR_TEXT_LENGTH)}...` : cleaned;
+}
+
 /**
  * Converts an upstream error body to an Anthropic envelope. Anthropic
- * envelopes pass through; CAPI `{error:{message,code}}` and plain text are
- * wrapped, keeping CAPI's message and code.
+ * envelopes pass through; CAPI `{error:{message,code}}`, `{error:"text"}` and
+ * plain text are wrapped, keeping CAPI's message and code.
  */
 export function convertErrorBody(status: number, text: string): string {
   const fallbackType = STATUS_ERROR_TYPES[status] ?? DEFAULT_ERROR_TYPE;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = undefined;
-  }
+  const parsed = parseJson(text);
   if (isRecord(parsed)) {
-    if (parsed['type'] === 'error' && isRecord(parsed['error'])) return text;
     const err = parsed['error'];
+    if (parsed['type'] === 'error' && isRecord(err)) return text;
+    if (typeof err === 'string' && err.length > 0) {
+      return anthropicErrorBody(fallbackType, sanitizeErrorText(err));
+    }
     if (isRecord(err) && typeof err['message'] === 'string') {
-      const code = typeof err['code'] === 'string' ? err['code'] : undefined;
-      const message = code !== undefined ? `${err['message']} (${code})` : err['message'];
-      return anthropicErrorBody(fallbackType, message, code);
+      const rawCode = err['code'];
+      const code =
+        typeof rawCode === 'string' && rawCode.length > 0
+          ? rawCode
+          : typeof rawCode === 'number'
+            ? String(rawCode)
+            : undefined;
+      const message = sanitizeErrorText(err['message']);
+      return anthropicErrorBody(fallbackType, code !== undefined ? `${message} (${code})` : message, code);
     }
   }
-  const plain = text.trim();
+  const plain = sanitizeErrorText(text);
   return anthropicErrorBody(fallbackType, plain.length > 0 ? plain : `Copilot API returned HTTP ${status}`);
 }
 
@@ -132,21 +164,60 @@ function sseErrorFrame(message: string): string {
   return `event: error\ndata: ${anthropicErrorBody(DEFAULT_ERROR_TYPE, message)}\n\n`;
 }
 
-function addUsage(target: CopilotSessionUsage, source: unknown): void {
-  if (!isRecord(source)) return;
-  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-  const usage = source['usage'];
-  if (isRecord(usage)) {
-    target.inputTokens += num(usage['input_tokens']);
-    target.outputTokens += num(usage['output_tokens']);
-    target.cacheReadInputTokens += num(usage['cache_read_input_tokens']);
-    target.cacheCreationInputTokens += num(usage['cache_creation_input_tokens']);
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+interface ResponseUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+  nanoAiu: number;
+  copilot?: Record<string, unknown>;
+  hasStartInput: boolean;
+  seen: boolean;
+}
+
+function newResponseUsage(): ResponseUsage {
+  return { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, nanoAiu: 0, hasStartInput: false, seen: false };
+}
+
+function takeTokens(r: ResponseUsage, usage: unknown, fromStart: boolean): void {
+  if (!isRecord(usage)) return;
+  r.seen = true;
+  if (fromStart || !r.hasStartInput) {
+    r.input = num(usage['input_tokens']);
+    r.cacheRead = num(usage['cache_read_input_tokens']);
+    r.cacheCreation = num(usage['cache_creation_input_tokens']);
+    if (fromStart) r.hasStartInput = true;
   }
-  const copilot = source['copilot_usage'];
+  if (!fromStart || r.output === 0) r.output = num(usage['output_tokens']);
+}
+
+/** Reads one response's usage: a whole body, a message_start or a message_delta. */
+function absorbUsage(r: ResponseUsage, event: unknown): void {
+  if (!isRecord(event)) return;
+  if (event['type'] === 'message_start') {
+    const message = event['message'];
+    if (isRecord(message)) takeTokens(r, message['usage'], true);
+    return;
+  }
+  takeTokens(r, event['usage'], false);
+  const copilot = event['copilot_usage'];
   if (isRecord(copilot)) {
-    target.totalNanoAiu += num(copilot['total_nano_aiu']);
-    target.lastCopilotUsage = copilot;
+    r.seen = true;
+    r.nanoAiu = num(copilot['total_nano_aiu']);
+    r.copilot = copilot;
   }
+}
+
+function commitUsage(target: CopilotSessionUsage, r: ResponseUsage): void {
+  if (!r.seen) return;
+  target.inputTokens += r.input;
+  target.outputTokens += r.output;
+  target.cacheReadInputTokens += r.cacheRead;
+  target.cacheCreationInputTokens += r.cacheCreation;
+  target.totalNanoAiu += r.nanoAiu;
+  if (r.copilot) target.lastCopilotUsage = r.copilot;
 }
 
 function parseJson(text: string): unknown {
@@ -159,7 +230,7 @@ function parseJson(text: string): unknown {
 
 function sseFrameData(frame: string): string {
   return frame
-    .split(/\r?\n/)
+    .split(/\r\n|\r|\n/)
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice(5).replace(/^ /, ''))
     .join('\n');
@@ -172,6 +243,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
   const credentials = new Map<string, string>();
   const usageBySession = new Map<string, CopilotSessionUsage>();
   let server: http.Server | undefined;
+  let startPromise: Promise<number> | undefined;
   let port = 0;
 
   function usageFor(sessionId: string): CopilotSessionUsage {
@@ -211,25 +283,34 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     return typeof h === 'string' && h.startsWith('Bearer ') ? h.slice(7) : undefined;
   }
 
+  class BodyTooLarge extends Error {}
+
   function readBody(req: http.IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
+      let settled = false;
+      const settle = (fn: () => void): void => {
+        if (settled) return;
+        settled = true;
+        fn();
+      };
       req.on('data', (c: Buffer) => {
+        if (settled) return;
         size += c.length;
         if (size > MAX_REQUEST_BODY_BYTES) {
-          reject(new Error('request body too large'));
-          req.destroy();
+          settle(() => reject(new BodyTooLarge()));
           return;
         }
         chunks.push(c);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks)));
-      req.on('error', reject);
+      req.on('end', () => settle(() => resolve(Buffer.concat(chunks))));
+      req.on('error', (err) => settle(() => reject(err)));
+      req.on('close', () => settle(() => reject(new Error('request closed before the body completed'))));
     });
   }
 
-  function outboundHeaders(req: http.IncomingMessage, token: string): Record<string, string> {
+  function outboundHeaders(req: http.IncomingMessage, token: string, requestId: string): Record<string, string> {
     const headers: Record<string, string> = {};
     for (const name of FORWARDED_REQUEST_HEADERS) {
       const value = req.headers[name];
@@ -246,9 +327,18 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     }
     headers['authorization'] = `Bearer ${token}`;
     headers[GITHUB_API_VERSION_HEADER] = GITHUB_API_VERSION;
-    headers['X-Request-Id'] = randomUUID();
+    headers['X-Request-Id'] = requestId;
     headers['user-agent'] = userAgent;
     return headers;
+  }
+
+  function passthroughHeaders(upstreamRes: Response, base: Record<string, string>): Record<string, string> {
+    const out = { ...base };
+    for (const name of FORWARDED_RESPONSE_HEADERS) {
+      const value = upstreamRes.headers.get(name);
+      if (value !== null) out[name] = value;
+    }
+    return out;
   }
 
   async function relayStream(
@@ -257,15 +347,18 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     sessionUsage: CopilotSessionUsage,
     aborted: () => boolean,
   ): Promise<void> {
-    res.writeHead(upstreamRes.status, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-    });
+    res.writeHead(
+      upstreamRes.status,
+      passthroughHeaders(upstreamRes, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }),
+    );
     res.socket?.setNoDelay(true);
     let sawStop = false;
     let sawDone = false;
+    let sawUpstreamError = false;
+    const responseUsage = newResponseUsage();
 
     const write = async (chunk: string): Promise<void> => {
+      if (res.destroyed || res.writableEnded) return;
       if (!res.write(chunk)) {
         await new Promise<void>((resolve) => {
           const done = (): void => {
@@ -288,8 +381,10 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
       const parsed = parseJson(data);
       if (isRecord(parsed)) {
         if (parsed['type'] === 'message_stop') sawStop = true;
-        if (parsed['type'] === 'message_delta') addUsage(sessionUsage, parsed);
+        if (parsed['type'] === 'error') sawUpstreamError = true;
+        absorbUsage(responseUsage, parsed);
       }
+      if (/^event:\s*error\s*$/m.test(frame)) sawUpstreamError = true;
       await write(frame + terminator);
     };
 
@@ -299,32 +394,47 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
       if (reader) {
         const decoder = new TextDecoder();
         let buffer = '';
+        const drain = async (final: boolean): Promise<void> => {
+          for (;;) {
+            const m = SSE_FRAME_END.exec(buffer);
+            if (!m) break;
+            const end = m.index + m[0].length;
+            // A trailing bare CR may be the first half of a CRLF split across chunks.
+            if (!final && end === buffer.length && buffer.endsWith('\r')) break;
+            const frame = buffer.slice(0, m.index);
+            buffer = buffer.slice(end);
+            await handleFrame(frame, m[0]);
+          }
+        };
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          for (;;) {
-            const m = /\r?\n\r?\n/.exec(buffer);
-            if (!m) break;
-            const frame = buffer.slice(0, m.index);
-            buffer = buffer.slice(m.index + m[0].length);
-            await handleFrame(frame, m[0]);
-          }
+          await drain(false);
         }
         buffer += decoder.decode();
+        await drain(true);
         if (buffer.trim().length > 0) await handleFrame(buffer, '\n\n');
       }
     } catch (err) {
       lost = true;
       log('copilot proxy stream failed', { error: err instanceof Error ? err.message : String(err) });
     }
-    if (!aborted()) {
-      if (lost || !sawStop) {
-        if (sawDone && !sawStop) log('copilot proxy stream ended with [DONE] before message_stop');
-        await write(sseErrorFrame(CONNECTION_LOST_MESSAGE));
-      }
-      res.end();
+    commitUsage(sessionUsage, responseUsage);
+    if (aborted()) return;
+    if (!sawStop && !sawUpstreamError) {
+      if (sawDone && !lost) log('copilot proxy stream ended with [DONE] before message_stop');
+      await write(sseErrorFrame(CONNECTION_LOST_MESSAGE));
     }
+    res.end();
+  }
+
+  function betaNamesIn(text: string, betaHeader: string | undefined): string[] {
+    if (betaHeader === undefined) return [];
+    return betaHeader
+      .split(',')
+      .map((b) => b.trim())
+      .filter((b) => b.length > 0 && text.includes(b));
   }
 
   async function forward(
@@ -332,14 +442,8 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     res: http.ServerResponse,
     sessionId: string,
     route: string,
+    search: string,
   ): Promise<void> {
-    let body: Buffer;
-    try {
-      body = await readBody(req);
-    } catch {
-      sendError(res, 413, 'request_too_large', 'Request body too large');
-      return;
-    }
     const controller = new AbortController();
     let clientGone = false;
     res.on('close', () => {
@@ -348,46 +452,73 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
         controller.abort();
       }
     });
+    let body: Buffer;
+    try {
+      body = await readBody(req);
+    } catch (err) {
+      if (err instanceof BodyTooLarge) {
+        res.once('finish', () => req.destroy());
+        sendError(res, 413, 'request_too_large', 'Request body too large');
+      }
+      return;
+    }
+    const requestId = randomUUID();
     const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
     let upstreamRes: Response;
     try {
       const [baseUrl, token] = await Promise.all([upstream.getBaseUrl(), upstream.getToken()]);
-      const url = baseUrl.replace(/\/+$/, '') + route;
+      const url = baseUrl.replace(/\/+$/, '') + route + search;
+      log('copilot proxy request', { requestId, route, sessionId });
       upstreamRes = await fetch(url, {
         method: 'POST',
-        headers: outboundHeaders(req, token),
+        headers: outboundHeaders(req, token, requestId),
         body: new Uint8Array(body),
         signal: controller.signal,
+        redirect: 'manual',
       });
     } catch (err) {
       clearTimeout(timer);
       if (clientGone) return;
-      log('copilot proxy upstream request failed', { error: err instanceof Error ? err.message : String(err) });
+      log('copilot proxy upstream request failed', { requestId, error: err instanceof Error ? err.message : String(err) });
       sendError(res, 502, DEFAULT_ERROR_TYPE, CONNECTION_LOST_MESSAGE);
       return;
     }
     clearTimeout(timer);
+    if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+      void upstreamRes.body?.cancel();
+      log('copilot proxy refused a redirect', { requestId, status: upstreamRes.status });
+      sendError(res, 502, DEFAULT_ERROR_TYPE, REDIRECT_MESSAGE);
+      return;
+    }
     const usage = usageFor(sessionId);
-    if (route === ROUTE_MESSAGES) usage.requests += 1;
     try {
       if (!upstreamRes.ok) {
         const text = await upstreamRes.text();
-        res.writeHead(upstreamRes.status, { 'content-type': 'application/json' });
+        if (upstreamRes.status === 400) {
+          const betas = betaNamesIn(text, typeof req.headers['anthropic-beta'] === 'string' ? req.headers['anthropic-beta'] : undefined);
+          if (betas.length > 0) log('copilot proxy 400 names anthropic-beta values', { requestId, betas });
+        }
+        res.writeHead(upstreamRes.status, passthroughHeaders(upstreamRes, { 'content-type': 'application/json' }));
         res.end(convertErrorBody(upstreamRes.status, text));
         return;
       }
+      if (route === ROUTE_MESSAGES) usage.requests += 1;
       const contentType = upstreamRes.headers.get('content-type') ?? 'application/json';
       if (contentType.startsWith('text/event-stream')) {
         await relayStream(upstreamRes, res, usage, () => clientGone);
         return;
       }
       const text = await upstreamRes.text();
-      if (route === ROUTE_MESSAGES) addUsage(usage, parseJson(text));
-      res.writeHead(upstreamRes.status, { 'content-type': contentType });
+      if (route === ROUTE_MESSAGES) {
+        const r = newResponseUsage();
+        absorbUsage(r, parseJson(text));
+        commitUsage(usage, r);
+      }
+      res.writeHead(upstreamRes.status, passthroughHeaders(upstreamRes, { 'content-type': contentType }));
       res.end(text);
     } catch (err) {
       if (clientGone) return;
-      log('copilot proxy response failed', { error: err instanceof Error ? err.message : String(err) });
+      log('copilot proxy response failed', { requestId, error: err instanceof Error ? err.message : String(err) });
       sendError(res, 502, DEFAULT_ERROR_TYPE, CONNECTION_LOST_MESSAGE);
     }
   }
@@ -403,29 +534,38 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
       sendError(res, 401, 'authentication_error', 'Invalid or missing credential');
       return;
     }
-    const route = (req.url ?? '').split('?')[0] ?? '';
+    const target = req.url ?? '';
+    const q = target.indexOf('?');
+    const route = q === -1 ? target : target.slice(0, q);
+    const search = q === -1 ? '' : target.slice(q);
     if (req.method === 'POST' && (route === ROUTE_MESSAGES || route === ROUTE_COUNT_TOKENS)) {
-      void forward(req, res, sessionId, route);
+      void forward(req, res, sessionId, route, search);
       return;
     }
     sendError(res, 404, 'not_found_error', `No route for ${req.method ?? ''} ${route}`);
   }
 
   return {
-    async start() {
-      if (server) return port;
-      const s = http.createServer(handle);
-      await new Promise<void>((resolve, reject) => {
-        s.once('error', reject);
-        s.listen(0, LOOPBACK_HOST, () => resolve());
+    start() {
+      startPromise ??= (async () => {
+        const s = http.createServer(handle);
+        await new Promise<void>((resolve, reject) => {
+          s.once('error', reject);
+          s.listen(0, LOOPBACK_HOST, () => resolve());
+        });
+        port = (s.address() as AddressInfo).port;
+        server = s;
+        return port;
+      })().catch((err: unknown) => {
+        startPromise = undefined;
+        throw err;
       });
-      port = (s.address() as AddressInfo).port;
-      server = s;
-      return port;
+      return startPromise;
     },
     async stop() {
       const s = server;
       server = undefined;
+      startPromise = undefined;
       credentials.clear();
       if (!s) return;
       s.closeAllConnections();

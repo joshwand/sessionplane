@@ -27,6 +27,7 @@ let respond: (req: http.IncomingMessage, res: http.ServerResponse, body: string)
 let proxy: CopilotProxy;
 let proxyPort: number;
 let credential: string;
+let logs: string[];
 
 const messageDelta = (extra: object = {}): string =>
   `event: message_delta\ndata: ${JSON.stringify({
@@ -56,9 +57,11 @@ beforeEach(async () => {
   });
   await new Promise<void>((r) => upstreamServer.listen(0, '127.0.0.1', () => r()));
   upstreamBase = `http://127.0.0.1:${(upstreamServer.address() as AddressInfo).port}`;
+  logs = [];
   proxy = createCopilotProxy({
     upstream: { getBaseUrl: () => upstreamBase, getToken: () => TOKEN },
     userAgent: UA,
+    log: (m, f) => logs.push(JSON.stringify({ m, f })),
   });
   proxyPort = await proxy.start();
   credential = proxy.issueCredential('s1');
@@ -303,6 +306,81 @@ describe('error conversion', () => {
     });
     const port = await dead.start();
     const cred = dead.issueCredential('x');
+    const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, path: '/v1/messages', method: 'POST', headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${cred}` } },
+        (r) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => resolve({ status: r.statusCode ?? 0, text: Buffer.concat(chunks).toString() }));
+        },
+      );
+      req.on('error', reject);
+      req.end('{}');
+    });
+    await dead.stop();
+    expect(status).toBe(502);
+    expect(JSON.parse(text)).toEqual({ type: 'error', error: { type: 'api_error', message: 'Copilot connection lost' } });
+  });
+});
+
+describe('review fixes', () => {
+  const sseRes = (res: http.ServerResponse, text: string, end = true): void => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(text);
+    if (end) res.end();
+  };
+  const post = (stream = true) => call({ body: stream ? '{"stream":true}' : '{}' });
+
+  it('adds no error frame when the connection drops after message_stop', async () => {
+    respond = (_req, res) => {
+      sseRes(res, START + messageDelta() + STOP, false);
+      setTimeout(() => res.socket?.destroy(), 20);
+    };
+    const res = await post();
+    expect(res.text).toBe(START + messageDelta() + STOP);
+  });
+
+  it('relays an upstream error frame without adding its own', async () => {
+    const errFrame = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"busy"}}\n\n';
+    respond = (_req, res) => sseRes(res, START + errFrame);
+    const res = await post();
+    expect(res.text).toBe(START + errFrame);
+  });
+
+  it('aborts the upstream request when the client disconnects', async () => {
+    let upstreamClosed!: () => void;
+    const closed = new Promise<void>((r) => (upstreamClosed = r));
+    respond = (_req, res) => {
+      res.on('close', upstreamClosed);
+      sseRes(res, START, false);
+    };
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: proxyPort, path: '/v1/messages', method: 'POST', headers: { host: `127.0.0.1:${proxyPort}`, authorization: `Bearer ${credential}` } },
+        (r) => {
+          r.once('data', () => {
+            req.destroy();
+            resolve();
+          });
+        },
+      );
+      req.on('error', () => undefined);
+      req.end('{"stream":true}');
+      setTimeout(() => reject(new Error('no data')), 3000);
+    });
+    await closed;
+  });
+
+  it('answers 502 when the upstream does not send headers within headerTimeoutMs', async () => {
+    const slow = createCopilotProxy({
+      upstream: { getBaseUrl: () => upstreamBase, getToken: () => TOKEN },
+      userAgent: UA,
+      headerTimeoutMs: 50,
+    });
+    const port = await slow.start();
+    respond = () => undefined;
+    const cred = slow.issueCredential('x');
     const status = await new Promise<number>((resolve, reject) => {
       const req = http.request(
         { host: '127.0.0.1', port, path: '/v1/messages', method: 'POST', headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${cred}` } },
@@ -314,7 +392,138 @@ describe('error conversion', () => {
       req.on('error', reject);
       req.end('{}');
     });
-    await dead.stop();
+    await slow.stop();
     expect(status).toBe(502);
+  });
+
+  it('refuses redirects instead of following them with the token', async () => {
+    let followed = false;
+    respond = (req, res) => {
+      if (req.url === '/elsewhere') followed = true;
+      res.writeHead(302, { location: `${upstreamBase}/elsewhere` });
+      res.end();
+    };
+    const res = await post(false);
+    expect(res.status).toBe(502);
+    expect(JSON.parse(res.text).error.type).toBe('api_error');
+    expect(followed).toBe(false);
+  });
+
+  it('forwards the query string unchanged', async () => {
+    await call({ path: '/v1/messages?beta=true&x=1' });
+    expect(seen[0]!.url).toBe('/v1/messages?beta=true&x=1');
+  });
+
+  it('passes retry-after and request ids back on errors and successes', async () => {
+    respond = (_req, res) => {
+      res.writeHead(429, { 'content-type': 'text/plain', 'retry-after': '7', 'x-request-id': 'abc', 'request-id': 'req_1' });
+      res.end('slow down');
+    };
+    const res = await post(false);
+    expect(res.status).toBe(429);
+    expect(res.headers['retry-after']).toBe('7');
+    expect(res.headers['x-request-id']).toBe('abc');
+    expect(res.headers['request-id']).toBe('req_1');
+    expect(JSON.parse(res.text).error.type).toBe('rate_limit_error');
+  });
+
+  it('counts message_start input once and only the last message_delta output', async () => {
+    const start = `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 100, cache_read_input_tokens: 40, cache_creation_input_tokens: 5, output_tokens: 1 } } })}\n\n`;
+    respond = (_req, res) =>
+      sseRes(res, start + messageDelta({ usage: { output_tokens: 3 }, copilot_usage: { total_nano_aiu: 100 } }) + messageDelta({ usage: { output_tokens: 9 }, copilot_usage: { total_nano_aiu: 300 } }) + STOP);
+    await post();
+    expect(proxy.getUsage('s1')).toMatchObject({
+      requests: 1,
+      inputTokens: 100,
+      cacheReadInputTokens: 40,
+      cacheCreationInputTokens: 5,
+      outputTokens: 9,
+      totalNanoAiu: 300,
+    });
+  });
+
+  it('counts requests only for 2xx responses', async () => {
+    respond = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end('boom');
+    };
+    await post(false);
+    expect(proxy.getUsage('s1').requests).toBe(0);
+  });
+
+  it('logs the outbound request id and the beta names a 400 mentions, never the token', async () => {
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'text/plain' });
+      res.end('unsupported beta feature-x-2025-01-01');
+    };
+    await call({ headers: { 'anthropic-beta': 'feature-x-2025-01-01,other-beta' } });
+    const joined = logs.join('\n');
+    expect(joined).toContain(seen[0]!.headers['x-request-id'] as string);
+    expect(joined).toContain('feature-x-2025-01-01');
+    expect(joined).not.toContain('other-beta');
+    expect(joined).not.toContain(TOKEN);
+    expect(joined).not.toContain(credential);
+  });
+
+  it('truncates and scrubs plain-text and HTML error bodies', async () => {
+    const html = `<html><body>${'x'.repeat(2000)} Bearer abc.def-123 https://api.example.com/path?secret=1 gho_ABCdef123</body></html>`;
+    respond = (_req, res) => {
+      res.writeHead(502, { 'content-type': 'text/html' });
+      res.end(html);
+    };
+    const msg = JSON.parse((await post(false)).text).error.message as string;
+    expect(msg.length).toBeLessThanOrEqual(504);
+    expect(msg).not.toContain('<html>');
+    const short = JSON.parse(
+      (await (async () => {
+        respond = (_req, res) => {
+          res.writeHead(400, { 'content-type': 'text/plain' });
+          res.end('Bearer abc.def-123 https://api.example.com/path?secret=1 gho_ABCdef123');
+        };
+        return post(false);
+      })()).text,
+    ).error.message as string;
+    expect(short).toBe('Bearer [redacted] https://api.example.com/path [redacted]');
+  });
+
+  it('handles {"error":"string"} and numeric codes', async () => {
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end('{"error":"plain reason"}');
+    };
+    expect(JSON.parse((await post(false)).text).error.message).toBe('plain reason');
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"bad","code":42}}');
+    };
+    const e = JSON.parse((await post(false)).text).error;
+    expect(e.message).toBe('bad (42)');
+    expect(e.code).toBe('42');
+  });
+
+  it('frames CRLF and bare-CR streams and joins multi-line data fields', async () => {
+    const crlf = START.replace(/\n/g, '\r\n') + messageDelta().replace(/\n/g, '\r\n') + STOP.replace(/\n/g, '\r\n');
+    respond = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (let i = 0; i < crlf.length; i += 5) res.write(crlf.slice(i, i + 5));
+      res.end();
+    };
+    const res = await post();
+    expect(res.text).toBe(crlf);
+    const cr = STOP.replace(/\n/g, '\r');
+    respond = (_req, res) => sseRes(res, START.replace(/\n/g, '\r') + cr);
+    const res2 = await post();
+    expect(res2.text).toBe(START.replace(/\n/g, '\r') + cr);
+    expect(res2.text).not.toContain('event: error');
+    const multi = 'event: message_stop\ndata: {"type":\ndata: "message_stop"}\n\n';
+    respond = (_req, res) => sseRes(res, multi);
+    expect((await post()).text).toBe(multi);
+  });
+
+  it('shares one listener between concurrent start() calls', async () => {
+    const p = createCopilotProxy({ upstream: { getBaseUrl: () => upstreamBase, getToken: () => TOKEN }, userAgent: UA });
+    const [a, b] = await Promise.all([p.start(), p.start()]);
+    expect(a).toBe(b);
+    await p.stop();
   });
 });
