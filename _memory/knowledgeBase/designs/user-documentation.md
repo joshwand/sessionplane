@@ -426,10 +426,10 @@ a real session and the API key.
 | `chat` | Getting started, Chat | cached | yes |
 | `settings` | Settings | cached | yes |
 | `permission` | Getting started, Approvals | live | yes |
-| `install-activity-icon` | Install | cached | no |
-| `new-session-folder`, `new-session-worktree`, `new-session-agent`, `new-session-provider` | Getting started, CLI sign-in, Worktrees | cached | no |
-| `sidebar-search`, `sidebar-filter`, `sidebar-context-menu` | Sidebar | cached | no |
-| `worktrees-menu` | Worktrees | cached | no |
+| `install-activity-icon` | Install | cached | yes (feature branch) |
+| `new-session-folder`, `new-session-worktree`, `new-session-agent`, `new-session-provider` | Getting started, CLI sign-in, Worktrees | cached | yes (feature branch) |
+| `sidebar-search`, `sidebar-filter`, `sidebar-context-menu` | Sidebar | cached | yes (feature branch) |
+| `worktrees-menu` | Worktrees | cached | yes (feature branch) |
 | `chat-slash`, `chat-at-file`, `chat-model-picker`, `chat-mode-picker`, `chat-diff`, `chat-subagent` | Chat, Approvals, Claude Code | cached | no |
 | `chat-fork` | Claude Code | cached | no |
 | `settings-providers`, `settings-profile-edit`, `settings-profile-advanced`, `settings-environment`, `settings-fallback`, `settings-scope` | Settings, Authentication pages | cached | no |
@@ -438,6 +438,15 @@ a real session and the API key.
 | `codex-chat`, `codex-commands` | Codex | cached after a Codex recording | no |
 | `troubleshoot-output-channel` | Troubleshooting | cached | no |
 | `troubleshoot-outdated-daemon` | Troubleshooting | cached, if a mismatch can be staged | no |
+
+Capture sets `window.menuStyle` to `custom` in the scratch profile so context menus
+render inside the page where Playwright can capture them (macOS native menus cannot
+be captured), and adds a linked worktree `feature/search-filter` to the `todo-cli`
+demo project, committed with the demo git identity, so the worktree pickers have an
+existing entry. Picker shots are cropped to the quick-input widget, sidebar shots
+to the sidebar, and the context-menu shot to the sidebar plus the open menu.
+`new-session-provider` shows only the shipped profiles until a custom demo profile
+exists.
 
 The demo recorder covers Claude only. Codex shots need `demo-sessions.mjs` to
 record Codex sessions into the scratch Codex home, which needs a Codex sign-in or
