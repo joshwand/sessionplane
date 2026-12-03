@@ -265,7 +265,7 @@ Exit path:
    drift check. As built (TASK-165.5, feature branch): `.github/workflows/docs.yml` also
    watches the screenshot manifest and scripts, `docs/images/`, the README and the
    lockfile; internal links are checked by `starlight-links-validator` inside the
-   site build; `screenshots:check` runs non-strict; there is no push trigger.
+   site build; `screenshots:check` runs non-strict; it also runs on pushes to `main`.
 5. Authoring: plain `.md` with `:::note` asides by default; `.mdx` only for the
    few pages that need tabs or components.
 6. Publishing: the site tracks the latest release, so the docs build and deploy

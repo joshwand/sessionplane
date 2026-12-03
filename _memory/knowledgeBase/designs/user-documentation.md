@@ -299,8 +299,10 @@ Built on the `feature/task-165-docs-site` branch (TASK-165.4); not on `main` unt
   comments. The provider table (TASK-165.3) targets
   `site/src/content/docs/authentication/provider-profiles.md`.
 - Contributor-only documents live in `contributing/`, outside the site build.
-- `site/package.json` lists `cookie` directly to work around a machine where a
-  stray `node_modules/cookie` in a parent directory shadowed Astro's copy.
+- `site/package.json` lists `cookie` directly, pinned to the exact version Astro
+  uses. Astro's prerender bundle in `site/dist` imports `cookie` by bare name, so
+  without a direct dependency Node walks up past the repo and can pick up an
+  incompatible copy from a parent directory's `node_modules`.
 
 ## 3. Generated reference content
 
@@ -380,8 +382,8 @@ runs on pull requests that change `site/` or a generator input (also `docs/image
 `scripts/screenshots/`, `README.md` and the lockfile): install, protocol build,
 `docs:check`, `screenshots:check` (non-strict), docs build with link check,
 typecheck, the docs and screenshot script tests, then uploads `site/dist` as an
-artifact. It has no push trigger, since pull requests are the only way into
-`main`. `release.yml` runs `docs:check` after its build and before packaging, so a
+artifact. It runs on pull requests and on pushes to `main`, with the same paths
+filter. `release.yml` runs `docs:check` after its build and before packaging, so a
 release cannot ship a stale generated block. Neither workflow has run on GitHub
 yet.
 
