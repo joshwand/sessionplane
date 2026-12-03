@@ -17,6 +17,7 @@ documentation check before task completion.
 - [Overall plan](sessionplane-plan.md)
 - [Codex parity](codex-parity.md)
 - [Copilot provider](copilot-provider.md)
+- [Copilot inference for Claude sessions](copilot-claude-transport.md) (proposed)
 - [Codex `/compact` command](codex-compact-command.md)
 - [Images and diagrams in chat Markdown](chat-markdown-media.md)
 - [Detached work and recursive tasks](m3-detached-work.md) (formerly Backlog `doc-1`)
