@@ -1,7 +1,7 @@
 # Copilot inference for Claude sessions
 
-Status: proposed, awaiting user approval (TASK-159.1). No code exists. Parent task
-TASK-159; implementation subtasks TASK-159.3 to 159.5 and a proposed TASK-159.6 (section 9).
+Status: approved 2026-12-03 (TASK-159.1). No code exists. Parent task
+TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
 
 A Claude session keeps the Claude Agent SDK harness, the `claude` binary and the
@@ -467,25 +467,23 @@ To settle during implementation (TASK-159.4 live test or the subtask that meets 
    Copilot model accepts?
 4. Does `/models` mark integrator-gated models, or do they only show up as a 400?
 
-For the user:
+Decided at approval:
 
-5. Token source: is VS Code sign-in as the default, with gh CLI as an opt-in
-   alternative and no automatic fallback, acceptable?
-6. Should a session be pinned to the GitHub account it started with, refusing
-   requests after the daemon's account changes, or follow the current account as
-   proposed?
-7. Should the Copilot profile be allowed as a quota-fallback target once Copilot
-   quota errors are classified, or stay excluded?
-8. When no Haiku model is enabled, is it acceptable for background requests to use
-   the profile's primary model (section 4)?
+- Token source: VS Code GitHub sign-in by default, gh CLI as an explicit
+  alternative, no automatic fallback between them.
+- A running session follows the daemon's current GitHub account; it is not pinned
+  to the account it started with.
+- The Copilot profile stays excluded as a quota-fallback target.
+- When no Haiku model is enabled, background requests use the profile's primary
+  model (section 4).
 
-## 9. Subtasks and proposed scope changes
+## 9. Subtasks and scope
 
-| Subtask | Current scope | Proposed change |
+| Subtask | Original scope | Scope change (applied to the tasks) |
 | --- | --- | --- |
 | TASK-159.2 probe | streaming, tools, thinking, caching, images, dashed IDs, betas, units | Done as far as this design needs. The questions left in section 8 move to the TASK-159.4 live test. |
 | TASK-159.3 proxy | listener, auth, forwarding with model ID rewriting, `/v1/models`, count_tokens, 401/403, tests covering ID mapping and beta filtering | Narrow to the proxy core against a fake upstream: listener and Host/Origin checks, per-session credentials, routes including `count_tokens` forwarding, outbound header allowlist, SSE relay with `[DONE]` handling, error-shape conversion, usage capture. Drop model ID rewriting and beta filtering from its acceptance criteria and tests (sections 2 and 4). |
-| New TASK-159.6 (proposed) | none | Daemon CAPI client and credential plumbing: `GitHubCredentialHolder`, gh CLI reader, `copilotInference.setCredential` and `credentialNeeded` RPCs, discovery cache with invalidation, CAPI catalog for `/v1/models`, the 401 refresh-and-retry path, the feature flag, the `copilot-proxy` transport in `provider-profile.ts` including the default-model variables, and daemon status. Depends on 159.3. Splitting keeps each brief near 40 tool calls. |
+| TASK-159.6 (new) | none | Daemon CAPI client and credential plumbing: `GitHubCredentialHolder`, gh CLI reader, `copilotInference.setCredential` and `credentialNeeded` RPCs, discovery cache with invalidation, CAPI catalog for `/v1/models`, the 401 refresh-and-retry path, the feature flag, the `copilot-proxy` transport in `provider-profile.ts` including the default-model variables, and daemon status. Depends on 159.3. Splitting keeps each brief near 40 tool calls. |
 | TASK-159.4 extension | preset, sign-in, repair message, live turn with tools | Add: the machine-scoped enable and token-source settings, the risk notice with versioned acceptance, the trusted-workspace rule, the "(unofficial)" labelling, the per-slot default model settings, the user documentation for providers, and the section 8 questions in the live test. Depends on 159.6 instead of 159.3 directly. |
 | TASK-159.5 catalog and usage | enabled models, disabled with reason, per-session credits | Add: a `models.discover` adapter for the preset; slot defaults from the catalog; a protocol field for per-session Copilot usage; `ModelPricing` converted from credits at $0.01; marking integrator-gated models. Showing disabled models needs a disabled field on `ModelChoice` (the same gap TASK-160 records), so the subtask either adds it or hides disabled models and says so. |
 

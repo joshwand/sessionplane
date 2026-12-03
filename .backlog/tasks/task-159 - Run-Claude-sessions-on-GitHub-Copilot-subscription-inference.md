@@ -1,9 +1,11 @@
 ---
 id: TASK-159
 title: Run Claude sessions on GitHub Copilot subscription inference
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-01T20:34:53Z'
+updated_date: '2026-12-03T16:13:00Z'
 labels:
   - copilot
   - provider
@@ -31,3 +33,17 @@ Users with a GitHub Copilot plan want to run SessionPlane Claude sessions billed
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-03T16:13:00Z
+
+---
+
+executor: claude
+session: 6d5b6303-e3d9-43ea-923c-f6cf01f0a64a
+starting: cut feature/task-159-copilot-inference from main (worktree .claude/worktrees/feature-task-159); subtask branches start from it. Beginning with TASK-159.1 design.
+
+---
+<!-- COMMENTS:END -->
