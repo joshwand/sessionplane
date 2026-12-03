@@ -262,7 +262,10 @@ Exit path:
    the feature data file, the provider presets module). It builds the site, checks internal links, runs the
    generated-content drift check, runs typecheck and tests, and uploads the built
    site as an artifact. No hosted previews. The release workflow repeats the
-   drift check.
+   drift check. As built (TASK-165.5, feature branch): `.github/workflows/docs.yml` also
+   watches the screenshot manifest and scripts, `docs/images/`, the README and the
+   lockfile; internal links are checked by `starlight-links-validator` inside the
+   site build; `screenshots:check` runs non-strict; there is no push trigger.
 5. Authoring: plain `.md` with `:::note` asides by default; `.mdx` only for the
    few pages that need tabs or components.
 6. Publishing: the site tracks the latest release, so the docs build and deploy

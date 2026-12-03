@@ -372,13 +372,18 @@ descriptions from `docs/data/command-notes.yaml` and fails when a command has no
 
 Drift check. `scripts/docs/generate.mjs --check` regenerates every block in
 memory and exits non-zero, naming the file and block, when the committed text
-differs. `pnpm docs:check` runs that, then the doc build and a link check. The
-`harness-matrix` and `providers` blocks exist so far, and `pnpm docs:generate` /
-`pnpm docs:check` run both; TASK-165.5 adds the build, link check and CI wiring.
-The repository has no workflow that runs on pull requests today (`release.yml`
-runs on tags, `verify-cloud.yml` on manual dispatch), so this design adds a docs
-workflow on pull requests and pushes to `main`, and adds `generate --check` to
-`release.yml` before packaging so a release cannot ship with a stale README table.
+differs. `pnpm docs:check` runs every generator in `--check` mode (today the
+`harness-matrix` and `providers` blocks). The docs build (`pnpm --dir site
+docs:build`) runs `starlight-links-validator`, which fails on broken internal links
+and anchors. Built on the feature branch (TASK-165.5): `.github/workflows/docs.yml`
+runs on pull requests that change `site/` or a generator input (also `docs/images/`,
+`scripts/screenshots/`, `README.md` and the lockfile): install, protocol build,
+`docs:check`, `screenshots:check` (non-strict), docs build with link check,
+typecheck, the docs and screenshot script tests, then uploads `site/dist` as an
+artifact. It has no push trigger, since pull requests are the only way into
+`main`. `release.yml` runs `docs:check` after its build and before packaging, so a
+release cannot ship a stale generated block. Neither workflow has run on GitHub
+yet.
 
 ## 4. Screenshots
 
