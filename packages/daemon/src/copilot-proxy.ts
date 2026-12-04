@@ -18,6 +18,10 @@ export const UPSTREAM_HEADER_TIMEOUT_MS = 60_000;
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024;
 export const ROUTE_MESSAGES = '/v1/messages';
 export const ROUTE_COUNT_TOKENS = '/v1/messages/count_tokens';
+export const ROUTE_MODELS = '/v1/models';
+const MODELS_UNAVAILABLE_MESSAGE = 'The Copilot model list is unavailable';
+/** CAPI does not report release dates; the SDK's list type requires some RFC 3339 timestamp. */
+const MODEL_CREATED_AT = '1970-01-01T00:00:00Z';
 export const SSE_DONE_SENTINEL = '[DONE]';
 export const CONNECTION_LOST_MESSAGE = 'Copilot connection lost';
 export const REDIRECT_MESSAGE = 'Unexpected redirect from the Copilot API';
@@ -76,8 +80,20 @@ export interface CopilotUpstream {
   onForbidden?(rejectedToken: string): void;
 }
 
+/** One entry served by GET /v1/models. */
+export interface CopilotListedModel {
+  /** Model id in the form the SDK sends back, already dashed. */
+  id: string;
+  displayName: string;
+}
+
 export interface CopilotProxyOptions {
   upstream: CopilotUpstream;
+  /**
+   * Source for GET /v1/models. Absent or failing means the route answers 502,
+   * since the proxy has no catalog of its own.
+   */
+  models?: () => Promise<readonly CopilotListedModel[]> | readonly CopilotListedModel[];
   /** Value for the outbound User-Agent, e.g. `SessionPlane/1.2.3 (claude-agent-sdk/0.3.283)`. */
   userAgent: string;
   headerTimeoutMs?: number;
@@ -591,6 +607,33 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     }
   }
 
+  /** Anthropic models-list shape: `data[]` of `{type, id, display_name, created_at}` plus paging fields. */
+  async function listModels(res: http.ServerResponse): Promise<void> {
+    let listed: readonly CopilotListedModel[];
+    try {
+      if (options.models === undefined) throw new Error('no model source');
+      listed = await options.models();
+    } catch {
+      sendError(res, 502, DEFAULT_ERROR_TYPE, MODELS_UNAVAILABLE_MESSAGE);
+      return;
+    }
+    const data = listed.map((model) => ({
+      type: 'model',
+      id: model.id,
+      display_name: model.displayName,
+      created_at: MODEL_CREATED_AT,
+    }));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        data,
+        has_more: false,
+        first_id: data[0]?.id ?? null,
+        last_id: data[data.length - 1]?.id ?? null,
+      }),
+    );
+  }
+
   function handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     if (!hostAllowed(req.headers.host) || req.headers.origin !== undefined) {
       sendError(res, 403, 'permission_error', 'Forbidden');
@@ -608,6 +651,10 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     const search = q === -1 ? '' : target.slice(q);
     if (req.method === 'POST' && (route === ROUTE_MESSAGES || route === ROUTE_COUNT_TOKENS)) {
       void forward(req, res, sessionId, route, search);
+      return;
+    }
+    if (req.method === 'GET' && route === ROUTE_MODELS) {
+      void listModels(res);
       return;
     }
     sendError(res, 404, 'not_found_error', `No route for ${req.method ?? ''} ${route}`);

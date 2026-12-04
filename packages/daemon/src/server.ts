@@ -48,7 +48,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@sessionplane/protocol';
-import { isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@sessionplane/protocol';
+import { COPILOT_PROXY_TRANSPORT, isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@sessionplane/protocol';
 
 import type {
   AgentProvider,
@@ -136,6 +136,12 @@ import {
   normalizeCredentialText,
   type CopilotInferenceServiceOptions,
 } from './copilot-inference.js';
+import {
+  CopilotLaunchRefusal,
+  CopilotTransport,
+  type CopilotLaunchContext,
+  type CopilotTransportOptions,
+} from './copilot-transport.js';
 import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -262,6 +268,10 @@ export interface DaemonServerOptions {
   listSidecars?: typeof listSidecars;
   /** Test seam for the Copilot inference feature flag (env SESSIONPLANE_COPILOT_INFERENCE); avoids process.env races. */
   copilotInferenceEnabled?: boolean;
+  /** How long the Copilot proxy stays open after the last Copilot runner stops. */
+  copilotProxyLingerMs?: number;
+  /** Test seam: builds the Copilot proxy. */
+  createCopilotProxy?: CopilotTransportOptions['createProxy'];
   /** Test seam for the Copilot inference service's gh runner, fetch and clock. */
   copilotInferenceOptions?: Partial<Pick<CopilotInferenceServiceOptions, 'exec' | 'now' | 'clientOptions'>>;
   /** Test seam for the approved feature flag; avoids process.env races. */
@@ -771,6 +781,7 @@ export class DaemonServer {
   private readonly taskRefreshMs: number;
   /** Present only while the Copilot inference feature flag is on. */
   readonly copilotInference: CopilotInferenceService | undefined;
+  private readonly copilotTransport: CopilotTransport;
   private readonly taskTreeEnabled: boolean;
   private readonly detachedJobsEnabled: boolean;
   private readonly scheduleJobEventFlush: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
@@ -912,6 +923,12 @@ export class DaemonServer {
           log: (message) => log('info', message),
         })
       : undefined;
+    this.copilotTransport = new CopilotTransport(this.copilotInference, {
+      userAgent: `SessionPlane/${DAEMON_VERSION}`,
+      ...(options.copilotProxyLingerMs !== undefined ? { lingerMs: options.copilotProxyLingerMs } : {}),
+      ...(options.createCopilotProxy !== undefined ? { createProxy: options.createCopilotProxy } : {}),
+      log: (message) => log('info', message),
+    });
     this.taskTreeEnabled = options.taskTreeEnabled ?? detachedServicesDefaultEnabled();
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? detachedServicesDefaultEnabled();
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
@@ -3710,6 +3727,41 @@ export class DaemonServer {
     return undefined;
   }
 
+  private validateRequestedProfile(provider: AgentProvider, profile: ProviderProfile): void {
+    const problems = validateProfile(profile);
+    if (!profile.harnesses.includes(provider)) {
+      problems.push(`Profile '${profile.id}' does not serve the '${provider}' harness.`);
+    }
+    if (problems.length > 0) {
+      throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+    }
+  }
+
+  /**
+   * For a copilot-proxy profile: validates it, then refuses the launch with an
+   * RPC error naming the repair step (flag off, no token, signed out, no
+   * Copilot plan) or starts the proxy and returns what the launch needs. Any
+   * other profile returns undefined. Issues no credential.
+   */
+  private async prepareCopilotLaunch(
+    provider: AgentProvider,
+    profile: ProviderProfile | undefined,
+  ): Promise<CopilotLaunchContext | undefined> {
+    if (profile?.transport !== COPILOT_PROXY_TRANSPORT) return undefined;
+    this.validateRequestedProfile(provider, profile);
+    try {
+      return await this.copilotTransport.prepare();
+    } catch (error) {
+      if (error instanceof CopilotLaunchRefusal) {
+        throw new RpcError(
+          error.kind === 'disabled' ? RpcErrorCodes.InvalidParams : RpcErrorCodes.AuthRequired,
+          error.message,
+        );
+      }
+      throw error;
+    }
+  }
+
   /**
    * Validate a requested profile against the harness it must serve and reduce
    * it, with its secret, to launch settings. The secret exists only inside
@@ -3723,21 +3775,28 @@ export class DaemonServer {
     profileSecret: string | undefined,
     model?: string,
     env?: Record<string, string>,
+    copilot?: { context: CopilotLaunchContext; sessionId: string },
   ): ResolvedProfile | undefined {
     if (profile === undefined && env === undefined) return undefined;
     if (profile === undefined) {
       return env === undefined ? undefined : resolveProfile({ harness: provider, env });
     }
-    const problems = validateProfile(profile);
-    if (!profile.harnesses.includes(provider)) {
-      problems.push(`Profile '${profile.id}' does not serve the '${provider}' harness.`);
-    }
-    if (problems.length > 0) {
-      throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+    this.validateRequestedProfile(provider, profile);
+    if (profile.transport === COPILOT_PROXY_TRANSPORT && copilot === undefined) {
+      throw new RpcError(RpcErrorCodes.InternalError, `profile '${profile.id}' needs a prepared Copilot launch`);
     }
     const resolved = resolveProfile({
       harness: provider,
       profile,
+      ...(profile.transport === COPILOT_PROXY_TRANSPORT && copilot !== undefined
+        ? {
+            copilot: {
+              proxyUrl: copilot.context.proxyUrl,
+              catalog: copilot.context.catalog,
+              credential: this.copilotTransport.issue(copilot.sessionId),
+            },
+          }
+        : {}),
       ...(profileSecret !== undefined ? { secret: profileSecret } : {}),
       ...(model !== undefined ? { primaryModel: model } : {}),
       ...(env !== undefined ? { env } : {}),
@@ -3771,6 +3830,13 @@ export class DaemonServer {
     if (profile === undefined || profileFallbacks === undefined || profileFallbacks.length === 0) {
       return undefined;
     }
+    // Copilot quota errors are unclassified, so the Copilot transport never takes
+    // part in a fallback chain: a Copilot primary runs alone and a Copilot
+    // fallback is dropped.
+    if (profile.transport === COPILOT_PROXY_TRANSPORT) {
+      log('info', `profile '${profile.id}' uses the ${COPILOT_PROXY_TRANSPORT} transport; fallback chain ignored`);
+      return undefined;
+    }
     const entries: ProfileFallbackEntry[] = [
       { profile, ...(profileSecret !== undefined ? { secret: profileSecret } : {}), ...(env !== undefined ? { env } : {}) },
     ];
@@ -3781,6 +3847,10 @@ export class DaemonServer {
       }
       if (problems.length > 0) {
         throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+      }
+      if (fallback.profile.transport === COPILOT_PROXY_TRANSPORT) {
+        log('info', `profile '${fallback.profile.id}' uses the ${COPILOT_PROXY_TRANSPORT} transport; left out of the fallback chain`);
+        continue;
       }
       entries.push({
         profile: fallback.profile,
@@ -4127,12 +4197,14 @@ export class DaemonServer {
     // is the one exception — it is carried into both the resolved profile
     // (so a profiled resume's primaryModel reflects it) and the runner start
     // options directly, the same override sessions.create makes.
+    const copilotContext = await this.prepareCopilotLaunch(provider, params?.profile);
     const resolvedProfile = this.resolveRequestedProfile(
       provider,
       params?.profile,
       params?.profileSecret,
       params?.model,
       params?.env,
+      copilotContext !== undefined ? { context: copilotContext, sessionId } : undefined,
     );
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
     if (params?.model !== undefined) start.model = params.model;
@@ -4221,13 +4293,13 @@ export class DaemonServer {
     // Resolve the profile up front for the same reason: a malformed profile
     // costs nothing, and the secret is reduced to launch settings here and
     // never stored. The summary logs variable names only, never values.
-    const resolvedProfile = this.resolveRequestedProfile(
-      provider,
-      params.profile,
-      params.profileSecret,
-      params.model,
-      params.env,
-    );
+    // A copilot-proxy profile is checked and its proxy started here, but its
+    // credential is issued only once the session id exists, below.
+    const copilotContext = await this.prepareCopilotLaunch(provider, params.profile);
+    let resolvedProfile =
+      copilotContext !== undefined
+        ? undefined
+        : this.resolveRequestedProfile(provider, params.profile, params.profileSecret, params.model, params.env);
     const fallbackChain = this.validateFallbackChain(
       provider,
       params.profile,
@@ -4304,6 +4376,16 @@ export class DaemonServer {
       return { session: decorated };
     }
     const sessionId = randomUUID();
+    if (copilotContext !== undefined) {
+      resolvedProfile = this.resolveRequestedProfile(
+        provider,
+        params.profile,
+        params.profileSecret,
+        params.model,
+        params.env,
+        { context: copilotContext, sessionId },
+      );
+    }
     const session: Session = {
       sessionId,
       provider: 'claude',
@@ -4630,6 +4712,7 @@ export class DaemonServer {
    */
   private async stopAndForgetRunner(sessionId: string, runner: Runner): Promise<void> {
     await runner.stop().catch(() => undefined);
+    this.copilotTransport.release(sessionId);
     this.runners.delete(sessionId);
     this.runnerContext.delete(sessionId);
     this.runnerState.delete(sessionId);
@@ -4847,7 +4930,10 @@ export class DaemonServer {
           // every secret in daemon memory until the daemon dies. Safe to drop
           // here: sessions.resume already carries profileFallbacks, so a
           // client reopening the session re-supplies the chain.
-          if (status === 'exited') this.clearFallbackChainState(activeSessionId);
+          if (status === 'exited') {
+            this.clearFallbackChainState(activeSessionId);
+            this.copilotTransport.release(activeSessionId);
+          }
         }
         this.idleRelease.evaluate(activeSessionId);
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
@@ -5013,6 +5099,7 @@ export class DaemonServer {
         this.runnerContext.set(activeSessionId, { provider, profileId });
       }
     } catch (error) {
+      this.copilotTransport.release(sessionId);
       this.runners.delete(sessionId);
       this.runnerContext.delete(sessionId);
       this.runnerFresh.delete(sessionId);
@@ -5236,6 +5323,7 @@ export class DaemonServer {
       if (problems.length > 0) {
         throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
       }
+      await this.prepareCopilotLaunch(provider, target);
       for (const fallback of params.profileFallbacks ?? []) {
         const fallbackProblems = validateProfile(fallback.profile);
         if (!fallback.profile.harnesses.includes(provider)) {
@@ -5442,6 +5530,17 @@ export class DaemonServer {
       }
       const cwd = resumeCwd.cwd;
 
+      // Checked before the old runner is touched, so a refused Copilot launch
+      // leaves the session on the runner it has.
+      let copilotContext: CopilotLaunchContext | undefined;
+      if (entry?.profile.transport === COPILOT_PROXY_TRANSPORT) {
+        try {
+          copilotContext = await this.prepareCopilotLaunch(provider, entry.profile);
+        } catch (refusal) {
+          return { ok: false, reason: `${statusDetail} (${describeError(refusal)})` };
+        }
+      }
+
       const state = this.runnerState.get(sessionId);
       const permissionMode = state?.permissionMode;
       // A session whose only turn ever attempted is the one that just
@@ -5470,9 +5569,19 @@ export class DaemonServer {
         // own event callbacks dead to this session.
         await stopRunnerWithDeadline(oldRunner, QUOTA_SWITCH_STOP_TIMEOUT_MS);
       }
+      this.copilotTransport.release(sessionId);
 
       const resolvedNext = resolveProfile({
         harness: provider,
+        ...(copilotContext !== undefined
+          ? {
+              copilot: {
+                proxyUrl: copilotContext.proxyUrl,
+                catalog: copilotContext.catalog,
+                credential: this.copilotTransport.issue(sessionId),
+              },
+            }
+          : {}),
         ...(entry !== undefined ? { profile: entry.profile } : {}),
         ...(entry?.secret !== undefined ? { secret: entry.secret } : {}),
         ...(entry?.env !== undefined ? { env: entry.env } : {}),
@@ -5784,6 +5893,7 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    await this.copilotTransport.dispose();
     this.copilotInference?.dispose();
     const completionDelivery = this.jobCompletionDelivery;
     this.jobCompletionDelivery = undefined;
