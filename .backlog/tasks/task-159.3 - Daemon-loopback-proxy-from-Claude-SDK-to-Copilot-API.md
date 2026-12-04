@@ -1,11 +1,11 @@
 ---
 id: TASK-159.3
 title: Daemon loopback proxy from Claude SDK to Copilot API
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:25Z'
-updated_date: '2026-12-04T01:14:45Z'
+updated_date: '2026-12-04T01:15:11Z'
 labels:
   - copilot
   - daemon
@@ -246,3 +246,9 @@ starting: delegating proxy core to a Sonnet agent in worktree .claude/worktrees/
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Loopback proxy core in packages/daemon/src/copilot-proxy.ts with 33 tests against a fake upstream (commits 184b414, 5deaca2, 8ae159f, 07501f4; merged into feature/task-159-copilot-inference as df9ad02). Loopback listener with Host/Origin checks and per-session credentials; messages and count_tokens forwarded unchanged with an exact outbound header set over node:http(s); SSE relay with [DONE] dropped and a synthetic error frame on truncation; Copilot error bodies converted to Anthropic envelopes; per-session usage and credits. Daemon suite 1387 passed, 0 failed. Not wired into launch and not run against real CAPI: TASK-159.6 and TASK-159.4. systemArchitecture.md and copilot-claude-transport.md updated.
+<!-- SECTION:FINAL_SUMMARY:END -->
