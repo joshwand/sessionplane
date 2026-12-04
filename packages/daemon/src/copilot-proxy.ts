@@ -73,7 +73,7 @@ export interface CopilotUpstream {
    */
   onUnauthorized?(rejectedToken: string): Promise<string | undefined>;
   /** Called on an upstream 403; the request is not retried. */
-  onForbidden?(): void;
+  onForbidden?(rejectedToken: string): void;
 }
 
 export interface CopilotProxyOptions {
@@ -541,9 +541,8 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
           sendError(res, 401, 'authentication_error', SIGN_IN_REQUIRED_MESSAGE);
           return;
         }
-      } else if (first.res.status === 403) {
-        upstream.onForbidden?.();
       }
+      if (first.res.status === 403) upstream.onForbidden?.(first.token);
       upstreamRes = first.res;
     } catch (err) {
       clearTimeout(timer);

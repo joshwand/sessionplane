@@ -45,10 +45,10 @@ beforeEach(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   holder = new GitHubCredentialHolder();
   holder.set('tok-1');
-  client = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, now: () => clock, ttlMs: 30 * 60_000 });
+  client = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, allowedBaseProtocols: ['http:'], now: () => clock, ttlMs: 30 * 60_000 });
 });
 afterEach(async () => {
-  client.invalidate();
+  client.dispose();
   await new Promise<void>((r) => server.close(() => r()));
 });
 
@@ -86,17 +86,19 @@ describe('discovery', () => {
 
   it('invalidates through the upstream 403 hook and 401 hook', async () => {
     await client.getBaseUrl();
-    client.upstream().onForbidden?.();
+    client.upstream().onForbidden?.('tok-1');
     await client.getBaseUrl();
     expect(count('/copilot_internal/user')).toBe(2);
   });
 
   it('refreshes in the background before expiry', async () => {
-    const c = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, ttlMs: 60, refreshLeadMs: 40 });
+    const c = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, allowedBaseProtocols: ['http:'], ttlMs: 300, refreshLeadMs: 250 });
     await c.getBaseUrl();
-    await new Promise((r) => setTimeout(r, 120));
-    expect(count('/copilot_internal/user')).toBeGreaterThanOrEqual(2);
-    c.invalidate();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(count('/copilot_internal/user')).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(count('/copilot_internal/user')).toBe(2);
+    c.dispose();
   });
 
   it('maps 401 to signed-out and 403/404 to no-copilot, and drops the cache', async () => {
@@ -151,20 +153,106 @@ describe('catalog', () => {
   });
 });
 
+describe('review fixes', () => {
+  it('catalog 403 and 404 invalidate discovery and map to no-copilot', async () => {
+    for (const status of [403, 404]) {
+      await client.getBaseUrl();
+      const before = count('/copilot_internal/user');
+      handler = (req, res) => {
+        if (req.url === '/models') { res.statusCode = status; res.end('{}'); } else res.end(JSON.stringify({ endpoints: { api: base } }));
+      };
+      await expect(client.getCatalog()).rejects.toMatchObject({ kind: 'no-copilot', status });
+      await client.getBaseUrl();
+      expect(count('/copilot_internal/user')).toBe(before + 1);
+    }
+  });
+
+  it('a late rejection for an old token does not wipe the newer cache', async () => {
+    await client.getBaseUrl();
+    holder.set('tok-2');
+    await client.getBaseUrl();
+    const before = count('/copilot_internal/user');
+    client.upstream().onForbidden?.('tok-1');
+    await client.upstream().onUnauthorized!('tok-1');
+    await client.getBaseUrl();
+    expect(count('/copilot_internal/user')).toBe(before);
+  });
+
+  it('retries discovery with the current token when the token changes mid-flight', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    handler = (req, res) => {
+      res.setHeader('content-type', 'application/json');
+      const auth = req.headers.authorization;
+      const send = (): void => void res.end(JSON.stringify({ endpoints: { api: base } }));
+      if (auth === 'Bearer tok-1') void gate.then(send); else send();
+    };
+    const first = client.getBaseUrl();
+    await new Promise((r) => setTimeout(r, 30));
+    holder.set('tok-2');
+    release();
+    await expect(first).resolves.toBe(base);
+    const auths = seen.map((s) => s.headers.authorization);
+    expect(auths).toContain('Bearer tok-2');
+    const before = count('/copilot_internal/user');
+    await client.getBaseUrl();
+    expect(count('/copilot_internal/user')).toBe(before);
+  });
+
+  it('rejects a non-https endpoints.api as unavailable', async () => {
+    const strict = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base });
+    const logs: string[] = [];
+    const strictLogged = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, log: (m, f) => logs.push(m + JSON.stringify(f)) });
+    handler = (_req, res) => res.end(JSON.stringify({ endpoints: { api: 'http://example.test/x?secret=1' } }));
+    await expect(strict.getBaseUrl()).rejects.toMatchObject({ kind: 'unavailable' });
+    await expect(strictLogged.getBaseUrl()).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(logs.join('')).not.toContain('secret');
+    strict.dispose();
+    strictLogged.dispose();
+  });
+
+  it('dispose unsubscribes from the holder and cancels the refresh timer', async () => {
+    const c = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, allowedBaseProtocols: ['http:'], ttlMs: 60, refreshLeadMs: 40 });
+    await c.getBaseUrl();
+    c.dispose();
+    holder.set('tok-9');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(count('/copilot_internal/user')).toBe(1);
+  });
+
+  it('invalidate and holder.clear cancel the refresh timer', async () => {
+    const c = createCopilotApiClient({ holder, userAgent: UA, githubApiUrl: base, allowedBaseProtocols: ['http:'], ttlMs: 60, refreshLeadMs: 40 });
+    await c.getBaseUrl();
+    c.invalidate();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(count('/copilot_internal/user')).toBe(1);
+    await c.getBaseUrl();
+    holder.clear();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(count('/copilot_internal/user')).toBe(2);
+    c.dispose();
+  });
+});
+
 describe('proxy 401 refresh path', () => {
   let proxy: CopilotProxy;
   let port: number;
   let credential: string;
   let upstreamStatuses: number[];
   let tokensSeen: string[];
+  let bodiesSeen: string[];
 
   beforeEach(async () => {
     upstreamStatuses = [];
     tokensSeen = [];
+    bodiesSeen = [];
     handler = (req, res) => {
       res.setHeader('content-type', 'application/json');
       if (req.url === '/copilot_internal/user') return void res.end(JSON.stringify({ endpoints: { api: base } }));
       tokensSeen.push(String(req.headers.authorization));
+      let b = '';
+      req.on('data', (c) => { b += String(c); });
+      req.on('end', () => bodiesSeen.push(b));
       const status = upstreamStatuses.shift() ?? 200;
       res.statusCode = status;
       res.end(status === 200 ? JSON.stringify({ type: 'message', content: [] }) : JSON.stringify({ error: { message: 'bad', code: 'x' } }));
@@ -188,6 +276,17 @@ describe('proxy 401 refresh path', () => {
     const res = await post();
     expect(res.status).toBe(200);
     expect(tokensSeen).toEqual(['Bearer tok-1', 'Bearer tok-2']);
+    expect(bodiesSeen).toEqual(['{"model":"m","messages":[]}', '{"model":"m","messages":[]}']);
+  });
+
+  it('a retry that returns 403 invalidates discovery and is not retried again', async () => {
+    upstreamStatuses = [401, 403];
+    holder.setFreshTokenRequester(() => setTimeout(() => holder.set('tok-2'), 5));
+    expect((await post()).status).toBe(403);
+    expect(tokensSeen).toHaveLength(2);
+    const before = count('/copilot_internal/user');
+    await client.getBaseUrl();
+    expect(count('/copilot_internal/user')).toBe(before + 1);
   });
 
   it('returns a sign-in error when the token does not change', async () => {

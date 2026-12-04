@@ -31,6 +31,15 @@ describe('GitHubCredentialHolder', () => {
     await expect(h.requestFresh(1000)).resolves.toBe('new');
   });
 
+  it('coalesces concurrent requestFresh calls into one requester call', async () => {
+    const h = new GitHubCredentialHolder();
+    let calls = 0;
+    h.setFreshTokenRequester(() => { calls += 1; setTimeout(() => h.set('new'), 5); });
+    const results = await Promise.all([h.requestFresh(1000), h.requestFresh(1000), h.requestFresh(1000)]);
+    expect(results).toEqual(['new', 'new', 'new']);
+    expect(calls).toBe(1);
+  });
+
   it('requestFresh rejects on timeout', async () => {
     const h = new GitHubCredentialHolder();
     await expect(h.requestFresh(20)).rejects.toBeInstanceOf(FreshTokenTimeoutError);
@@ -61,6 +70,14 @@ describe('readGhToken', () => {
     };
     await expect(readGhToken(failing)).rejects.toMatchObject({ code: 'gh-not-logged-in' });
     await expect(readGhToken(async () => ({ stdout: '  \n' }))).rejects.toBeInstanceOf(GhTokenError);
+  });
+
+  it('never puts stderr or the token in the error message', async () => {
+    const exec: ExecFileFn = async () => {
+      throw Object.assign(new Error('Command failed: gh auth token'), { code: 1, stderr: 'ghp_SECRETSTDERR' });
+    };
+    const err = await readGhToken(exec).catch((e: Error) => e);
+    expect((err as Error).message).not.toContain('SECRETSTDERR');
   });
 
   it('maps a killed process to gh-timeout', async () => {

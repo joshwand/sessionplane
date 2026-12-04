@@ -16,6 +16,8 @@ export const POLICY_STATE_ENABLED = 'enabled';
 export const DISCOVERY_TTL_MS = 30 * 60 * 1000;
 export const DISCOVERY_REFRESH_LEAD_MS = 5 * 60 * 1000;
 export const CAPI_REQUEST_TIMEOUT_MS = 15_000;
+export const CAPI_REJECTION_STATUSES: readonly number[] = [401, 403, 404];
+export const DEFAULT_BASE_PROTOCOLS: readonly string[] = ['https:'];
 
 export type CopilotAvailabilityError = 'signed-out' | 'no-copilot' | 'unavailable';
 
@@ -49,6 +51,8 @@ export interface CopilotApiClientOptions {
   ttlMs?: number;
   refreshLeadMs?: number;
   requestTimeoutMs?: number;
+  /** URL protocols accepted for endpoints.api; https only unless a test overrides it. */
+  allowedBaseProtocols?: readonly string[];
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -78,6 +82,8 @@ export class CopilotApiClient {
   private readonly ttlMs: number;
   private readonly refreshLeadMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly allowedBaseProtocols: readonly string[];
+  private readonly unsubscribe: () => void;
   private readonly log: (message: string, fields?: Record<string, unknown>) => void;
   private entry: CacheEntry | undefined;
   private inflight: { tokenHash: string; promise: Promise<CacheEntry> } | undefined;
@@ -91,8 +97,9 @@ export class CopilotApiClient {
     this.ttlMs = options.ttlMs ?? DISCOVERY_TTL_MS;
     this.refreshLeadMs = options.refreshLeadMs ?? DISCOVERY_REFRESH_LEAD_MS;
     this.requestTimeoutMs = options.requestTimeoutMs ?? CAPI_REQUEST_TIMEOUT_MS;
+    this.allowedBaseProtocols = options.allowedBaseProtocols ?? DEFAULT_BASE_PROTOCOLS;
     this.log = options.log ?? (() => undefined);
-    this.holder.onChange(() => this.invalidate());
+    this.unsubscribe = this.holder.onChange(() => this.invalidate());
   }
 
   /** Drops the cached discovery and catalog and cancels the background refresh. */
@@ -100,6 +107,21 @@ export class CopilotApiClient {
     if (this.entry?.refreshTimer) clearTimeout(this.entry.refreshTimer);
     this.entry = undefined;
     this.inflight = undefined;
+  }
+
+  /** Unsubscribes from the holder and cancels the background refresh. */
+  dispose(): void {
+    this.unsubscribe();
+    this.invalidate();
+  }
+
+  /** Drops the entry and in-flight request that belong to the given token only. */
+  private invalidateFor(tokenHash: string): void {
+    if (this.entry?.tokenHash === tokenHash) {
+      if (this.entry.refreshTimer) clearTimeout(this.entry.refreshTimer);
+      this.entry = undefined;
+    }
+    if (this.inflight?.tokenHash === tokenHash) this.inflight = undefined;
   }
 
   async getBaseUrl(): Promise<string> {
@@ -118,7 +140,9 @@ export class CopilotApiClient {
           return catalog;
         },
         (err: unknown) => {
-          if (err instanceof CopilotApiError && (err.status === 401 || err.status === 403)) this.invalidate();
+          if (err instanceof CopilotApiError && CAPI_REJECTION_STATUSES.includes(err.status ?? 0)) {
+            this.invalidateFor(entry.tokenHash);
+          }
           throw err;
         },
       );
@@ -137,14 +161,14 @@ export class CopilotApiClient {
       getBaseUrl: () => this.getBaseUrl(),
       getToken: () => this.requireToken(),
       onUnauthorized: (rejected) => this.handleUnauthorized(rejected),
-      onForbidden: () => this.invalidate(),
+      onForbidden: (rejected) => this.invalidateFor(hashToken(rejected)),
     };
   }
 
   private async handleUnauthorized(rejected: string): Promise<string | undefined> {
-    this.invalidate();
     const current = this.holder.get();
     if (current !== undefined && current !== rejected) return current;
+    this.invalidateFor(hashToken(rejected));
     try {
       const fresh = await this.holder.requestFresh();
       return fresh !== rejected ? fresh : undefined;
@@ -184,14 +208,14 @@ export class CopilotApiClient {
     };
   }
 
-  private async discover(token: string, tokenHash: string): Promise<CacheEntry> {
+  private async discover(token: string, tokenHash: string, retried = false): Promise<CacheEntry> {
     const res = await this.get(this.githubApiUrl + COPILOT_USER_PATH, this.headers(token));
     if (res.status === 401) {
-      this.invalidate();
+      this.invalidateFor(tokenHash);
       throw new CopilotApiError('signed-out', 'GitHub rejected the Copilot token', 401);
     }
     if (res.status === 403 || res.status === 404) {
-      this.invalidate();
+      this.invalidateFor(tokenHash);
       throw new CopilotApiError('no-copilot', 'This GitHub account has no Copilot access', res.status);
     }
     if (!res.ok) throw new CopilotApiError('unavailable', `Copilot discovery failed with HTTP ${res.status}`, res.status);
@@ -200,7 +224,22 @@ export class CopilotApiClient {
     if (typeof api !== 'string' || api.length === 0) {
       throw new CopilotApiError('unavailable', 'Copilot discovery response has no endpoints.api');
     }
-    if (this.holder.get() !== token) throw new CopilotApiError('unavailable', 'GitHub token changed during discovery');
+    let parsed: URL | undefined;
+    try {
+      parsed = new URL(api);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed === undefined || !this.allowedBaseProtocols.includes(parsed.protocol)) {
+      this.log('copilot discovery returned an unusable endpoints.api', { protocol: parsed?.protocol });
+      throw new CopilotApiError('unavailable', 'Copilot discovery returned an unusable endpoints.api');
+    }
+    const current = this.holder.get();
+    if (current !== token) {
+      if (current === undefined) throw new CopilotApiError('signed-out', 'No GitHub token is set for Copilot');
+      if (retried) throw new CopilotApiError('unavailable', 'GitHub token changed during discovery');
+      return this.discover(current, hashToken(current), true);
+    }
     const entry: CacheEntry = { tokenHash, baseUrl: api.replace(/\/+$/, ''), expiresAt: this.now() + this.ttlMs };
     this.entry = entry;
     this.scheduleRefresh(entry);
@@ -234,7 +273,9 @@ export class CopilotApiClient {
       [GITHUB_API_VERSION_HEADER]: GITHUB_API_VERSION,
     });
     if (res.status === 401) throw new CopilotApiError('signed-out', 'GitHub rejected the Copilot token', 401);
-    if (res.status === 403) throw new CopilotApiError('no-copilot', 'Copilot refused the model list request', 403);
+    if (res.status === 403 || res.status === 404) {
+      throw new CopilotApiError('no-copilot', 'Copilot refused the model list request', res.status);
+    }
     if (!res.ok) throw new CopilotApiError('unavailable', `Copilot model list failed with HTTP ${res.status}`, res.status);
     const body = (await res.json().catch(() => undefined)) as { data?: unknown } | undefined;
     if (!Array.isArray(body?.data)) throw new CopilotApiError('unavailable', 'Copilot model list has no data array');

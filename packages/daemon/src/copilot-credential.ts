@@ -37,6 +37,7 @@ export class GitHubCredentialHolder {
   private readonly listeners = new Set<CredentialListener>();
   private readonly waiters = new Set<(token: string) => void>();
   private requester: FreshTokenRequester | undefined;
+  private freshInflight: Promise<string> | undefined;
 
   get(): string | undefined {
     return this.token;
@@ -79,7 +80,8 @@ export class GitHubCredentialHolder {
    * to set(), which may equal the current one. Rejects on timeout.
    */
   requestFresh(timeoutMs: number = FRESH_TOKEN_TIMEOUT_MS): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
+    if (this.freshInflight) return this.freshInflight;
+    const promise = new Promise<string>((resolve, reject) => {
       const waiter = (token: string): void => {
         clearTimeout(timer);
         this.waiters.delete(waiter);
@@ -98,6 +100,12 @@ export class GitHubCredentialHolder {
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+    this.freshInflight = promise;
+    const clear = (): void => {
+      if (this.freshInflight === promise) this.freshInflight = undefined;
+    };
+    promise.then(clear, clear);
+    return promise;
   }
 
   private notify(): void {
