@@ -268,7 +268,9 @@ function upstreamRequest(
       if (stream === null) incoming.resume();
       resolve(new Response(stream, { status, headers: responseHeaders }));
     });
-    const onAbort = (): void => req.destroy(new Error('aborted'));
+    const onAbort = (): void => {
+      req.destroy(new Error('aborted'));
+    };
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     req.on('error', reject);
