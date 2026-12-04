@@ -24,6 +24,8 @@ export const REDIRECT_MESSAGE = 'Unexpected redirect from the Copilot API';
 export const MAX_ERROR_TEXT_LENGTH = 500;
 export const UPSTREAM_ACCEPT_ENCODING = 'identity';
 export const REDACTED = '[redacted]';
+export const SIGN_IN_REQUIRED_MESSAGE =
+  'GitHub sign-in for Copilot is no longer valid; sign in again from SessionPlane';
 
 /** Upstream response headers copied back to the SDK so retry and tracing hints survive. */
 export const FORWARDED_RESPONSE_HEADERS: readonly string[] = [
@@ -64,6 +66,14 @@ export interface CopilotUpstream {
   getBaseUrl(): Promise<string> | string;
   /** GitHub token sent as the bearer credential. Never exposed to the SDK child. */
   getToken(): Promise<string> | string;
+  /**
+   * Called on an upstream 401 with the token that was rejected. Resolves to a
+   * different token when a fresh one is available (the request is then retried
+   * once), otherwise undefined.
+   */
+  onUnauthorized?(rejectedToken: string): Promise<string | undefined>;
+  /** Called on an upstream 403; the request is not retried. */
+  onForbidden?(): void;
 }
 
 export interface CopilotProxyOptions {
@@ -510,10 +520,31 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
     let upstreamRes: Response;
     try {
-      const [baseUrl, token] = await Promise.all([upstream.getBaseUrl(), upstream.getToken()]);
-      const url = baseUrl.replace(/\/+$/, '') + route + search;
-      log('copilot proxy request', { requestId, route, sessionId });
-      upstreamRes = await upstreamRequest(url, outboundHeaders(req, token, requestId), body, controller.signal);
+      const send = async (): Promise<{ res: Response; token: string }> => {
+        const [baseUrl, token] = await Promise.all([upstream.getBaseUrl(), upstream.getToken()]);
+        const url = baseUrl.replace(/\/+$/, '') + route + search;
+        log('copilot proxy request', { requestId, route, sessionId });
+        const res = await upstreamRequest(url, outboundHeaders(req, token, requestId), body, controller.signal);
+        return { res, token };
+      };
+      let first = await send();
+      if (first.res.status === 401) {
+        void first.res.body?.cancel();
+        const fresh = upstream.onUnauthorized ? await upstream.onUnauthorized(first.token) : undefined;
+        if (fresh !== undefined && fresh !== first.token) {
+          log('copilot proxy retrying after 401 with a new token', { requestId });
+          first = await send();
+        }
+        if (first.res.status === 401) {
+          void first.res.body?.cancel();
+          clearTimeout(timer);
+          sendError(res, 401, 'authentication_error', SIGN_IN_REQUIRED_MESSAGE);
+          return;
+        }
+      } else if (first.res.status === 403) {
+        upstream.onForbidden?.();
+      }
+      upstreamRes = first.res;
     } catch (err) {
       clearTimeout(timer);
       if (clientGone) return;
