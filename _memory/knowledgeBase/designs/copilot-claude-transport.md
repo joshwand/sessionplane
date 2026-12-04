@@ -1,7 +1,7 @@
 # Copilot inference for Claude sessions
 
-Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the Copilot
-API client (TASK-159.6 increment A) are built on `feature/task-159-copilot-inference`
+Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3), the Copilot
+API client and the credential RPCs (TASK-159.6 increments A and B) are built on `feature/task-159-copilot-inference`
 but not wired into launch (section 2, "Implementation"); nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
@@ -170,8 +170,38 @@ On a 401 the proxy retries once if `onUnauthorized` returns a different token, a
 otherwise answers `401 authentication_error` with `SIGN_IN_REQUIRED_MESSAGE`. Any final
 403 calls `onForbidden` and is passed through.
 
-Still open for TASK-159.6: the `copilotInference.setCredential` and `credentialNeeded`
-RPCs, the feature flag, daemon status (increment B); `/v1/models`, the proxy lifecycle,
+### Implementation (TASK-159.6 increment B)
+
+The feature flag is `SESSIONPLANE_COPILOT_INFERENCE=1` (`COPILOT_INFERENCE_ENV`). With it
+off, no service exists, the capability is not advertised, `copilotInference.setCredential`
+returns MethodNotFound naming the variable, and status reports `disabled`.
+
+`CopilotInferenceService` (`packages/daemon/src/copilot-inference.ts`) owns one
+`GitHubCredentialHolder` and one `CopilotApiClient` and is reachable as
+`DaemonServer.copilotInference`.
+
+- `copilotInference.setCredential { source: 'vscode' | 'gh', token?, login?, clear? }`
+  returns `{ status }`. With `vscode`, `token` sets the credential and `clear: true`
+  removes it and its fresh-token requester, which stops `credentialNeeded`. With `gh`,
+  the daemon runs `readGhToken` itself; `gh-missing` and `gh-not-logged-in` clear the
+  holder and return AuthRequired, while `gh-timeout` and `gh-failed` keep the existing
+  token. Token and login are trimmed and refused (InvalidParams) when empty, longer than
+  `COPILOT_CREDENTIAL_MAX_LENGTH`, or containing whitespace or control characters. A
+  generation counter drops a gh read that finishes after a newer call.
+- `copilotInference.credentialNeeded` (no params) goes to every connection when the
+  `vscode` source needs a fresh token.
+- `DaemonCapabilities.copilotInference = { rpcVersion: 1 }` while the flag is on.
+- `DaemonStatus.copilotInference = { state, source?, login?, message? }`, with
+  `CopilotInferenceState` = `disabled`, `signed-out`, `no-copilot`, `unavailable`,
+  `checking`, `available`. `status()` is synchronous: with a token and no cached probe it
+  returns `checking` and probes in the background, broadcasting `daemon.status` once
+  when the state changes. Failed probes are reused for `AVAILABILITY_FAILURE_TTL_MS`
+  (30 s).
+- These names differ from TASK-160's availability type (no `error` or `not-installed`;
+  adds `disabled`, `unavailable`, `checking`). The two must be merged when both reach
+  main.
+
+Still open for TASK-159.6: `/v1/models`, the proxy lifecycle,
 credential issue and revocation at runner start and stop, and the default-model
 environment variables (increment C).
 
