@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-03T16:23:33Z'
-updated_date: '2026-12-04T01:54:47Z'
+updated_date: '2026-12-04T02:34:09Z'
 labels:
   - copilot
   - daemon
@@ -23,20 +23,20 @@ The TASK-159.3 proxy needs a real upstream and a token. This subtask adds the da
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The GitHub token reaches the daemon only through copilotInference.setCredential over the authenticated loopback WebSocket and lives in daemon memory; it is never written to disk or placed in the SDK child environment
-- [ ] #2 When the gh CLI token source is selected the daemon reads the token by running gh, with no automatic fallback between token sources
-- [ ] #3 The CAPI base URL is discovered from copilot_internal/user, cached for 30 minutes keyed by a hash of the token, and invalidated on token change or an upstream 401/403
-- [ ] #4 An upstream 401 sends credentialNeeded and retries once if the token changed, otherwise the session gets a clear sign-in error; a 403 is not retried
-- [ ] #5 GET /v1/models returns Messages-capable Claude models from the CAPI catalog in SDK form
-- [ ] #6 A copilot-proxy transport in provider-profile.ts, behind the feature flag, sets ANTHROPIC_BASE_URL, a per-session ANTHROPIC_AUTH_TOKEN and the ANTHROPIC_DEFAULT_*_MODEL and ANTHROPIC_SMALL_FAST_MODEL variables from enabled catalog models, falling back to the primary model when no Haiku is enabled
-- [ ] #7 Daemon status reports Copilot inference availability using the shared availability states
-- [ ] #8 Unit tests cover the credential holder, discovery cache invalidation, the 401 refresh path and the transport environment
+- [x] #1 The GitHub token reaches the daemon only through copilotInference.setCredential over the authenticated loopback WebSocket and lives in daemon memory; it is never written to disk or placed in the SDK child environment
+- [x] #2 When the gh CLI token source is selected the daemon reads the token by running gh, with no automatic fallback between token sources
+- [x] #3 The CAPI base URL is discovered from copilot_internal/user, cached for 30 minutes keyed by a hash of the token, and invalidated on token change or an upstream 401/403
+- [x] #4 An upstream 401 sends credentialNeeded and retries once if the token changed, otherwise the session gets a clear sign-in error; a 403 is not retried
+- [x] #5 GET /v1/models returns Messages-capable Claude models from the CAPI catalog in SDK form
+- [x] #6 A copilot-proxy transport in provider-profile.ts, behind the feature flag, sets ANTHROPIC_BASE_URL, a per-session ANTHROPIC_AUTH_TOKEN and the ANTHROPIC_DEFAULT_*_MODEL and ANTHROPIC_SMALL_FAST_MODEL variables from enabled catalog models, falling back to the primary model when no Haiku is enabled
+- [x] #7 Daemon status reports Copilot inference availability using the shared availability states
+- [x] #8 Unit tests cover the credential holder, discovery cache invalidation, the 401 refresh path and the transport environment
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -231,6 +231,111 @@ files under SESSIONPLANE_HOME: 3; daemon.log bytes: 234; files containing the re
 
 - `no-copilot` against a real account without Copilot.
 - A real `credentialNeeded` round trip with VS Code (TASK-159.4 builds the extension side).
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] increment C (agent: Sonnet subagent, worktree task-159-6c, commits 5f6e5f3, 1e56c94, 2e78c4b on task-159.6-transport): protocol ProviderProfile.transport and slotModels; daemon copilot-transport.ts (CopilotTransport lifecycle, copilotModelEnv, family parse), resolveProfile copilot-proxy branch, proxy GET /v1/models, server wiring (launch refusal in create/resume/profiles.set/replaceRunner, release on exit/stop/replace/close, fallback chain exclusion). 3 new test files plus protocol tests; tsc -b clean; protocol 88, extension 770, daemon 1485 passed/5 skipped with 1 load-flaky unrelated test failing per full run (passes alone). Left: extension profile persistence and preset (TASK-159.4), memory reconciliation.
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] increment C review fixes (claude subagent, worktree task-159-6c): runner onStatus releases the Copilot credential for every detaching status incl. unrecoverable error; resume/create/replaceRunner release on any throw between issue and attach; resume serialized per session; CopilotTransport.issue is async and restarts a proxy the linger closed; dispose during proxy start stops that proxy; network (unavailable) refusal maps to InternalError (no Unavailable code exists), AuthRequired kept for signed-out/no-copilot/no-token. Verified: pnpm -r build, tsc -b, two copilot test files 43 passed, full daemon suite 1493 passed 5 skipped.
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Verification evidence: increment C (copilot-proxy transport, proxy lifecycle, launch refusal, /v1/models, fallback exclusion)
+
+**Intent:** a Claude session launched on a profile with `transport: 'copilot-proxy'` runs on Copilot through the daemon's proxy, with no Anthropic credential.
+
+**Verdict:** AC #5, #6 and #8 are met. With increments A and B, all 8 acceptance criteria of TASK-159.6 are met. A real Claude session completed a turn with tool use on Copilot through the built daemon.
+
+Code: branch `task-159.6-transport` (contains increments A and B), commits 5f6e5f3, 1e56c94, 2e78c4b and 2cf6ad4 (fixes from an adversarial Sonnet review: credential released on every detach including an unrecoverable error, released on a failed launch, resume serialized per session, issue() safe after the linger closed the proxy, dispose during a proxy start, network refusals reported as InternalError instead of AuthRequired). Files: `packages/protocol/src/providers.ts` (`transport`, `slotModels`), `packages/daemon/src/copilot-transport.ts` (new), `provider-profile.ts`, `copilot-proxy.ts` (`GET /v1/models`), `server.ts`; tests `copilot-transport.test.ts` (27) and `copilot-transport-rpc.test.ts` (16).
+
+Commands run by the orchestrator:
+- `pnpm -r build`: exit 0
+- Daemon suite twice before the review fixes: 1486 passed, 5 skipped, exit 0 both times.
+- `pnpm -r --no-bail test` after the fixes, with ANTHROPIC_API_KEY, OPENAI_API_KEY and OPENROUTER_API_KEY unset: exit 0. protocol 88, session-view 75, transcript 259, webview 1195, daemon 1493 passed / 5 skipped, extension 770. Baseline on increment B: protocol 85, daemon 1450.
+
+## Live end-to-end run
+
+A throwaway script (`/tmp/proxy-evidence/live6c.mjs`, not committed) started the built daemon with `SESSIONPLANE_COPILOT_INFERENCE=1` in a fresh `SESSIONPLANE_HOME`, with ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL removed from its environment. It created a Claude session on this profile:
+
+```
+{ id: 'github-copilot', displayName: 'GitHub Copilot (unofficial)', baseUrl: '', harnesses: ['claude'], transport: 'copilot-proxy',
+  catalog: [{ id: 'claude-haiku-4.5', canonical: 'claude-haiku-4.5' }], primaryModel: 'claude-haiku-4.5', subagentModel: 'claude-haiku-4.5' }
+```
+
+and sent "Use the Bash tool to run exactly: echo copilot-e2e-ok . Then reply with the command output and nothing else." Script output (exit 0, no test daemon left running):
+
+```
+[0.0s] sessions.create before sign-in -> {"code":-32003,"message":"GitHub Copilot has no GitHub token: sign in to GitHub from the extension, or run gh auth login and select the gh token source"}
+[0.5s] setCredential gh -> checking
+[1.3s] availability available
+[2.0s] sessions.create -> session 49b203fa-7757-4f4b-baf4-8695f8634c0f
+[3.0s] sessions.send -> {"ok":true}
+[9.1s] turn ended with status assistant replied after tool use
+status sequence: idle > idle > idle > idle > running > running > running > running > idle > running > idle > idle > idle
+session notification methods: session.updated
+```
+
+Session transcript (user and assistant rows):
+
+```
+user      model=None Use the Bash tool to run exactly: echo copilot-e2e-ok . Then reply with the command output and nothing else.
+assistant model=claude-haiku-4-5-20251001 thinking  usage in=10 out=116
+assistant model=claude-haiku-4-5-20251001 tool_use: Bash {"command": "echo copilot-e2e-ok"}  usage in=10 out=116
+user      model=None tool_result: copilot-e2e-ok
+assistant model=claude-haiku-4-5-20251001 thinking  usage in=8 out=61
+assistant model=claude-haiku-4-5-20251001 text: copilot-e2e-ok  usage in=8 out=61
+```
+
+Daemon log for the profile:
+
+```
+session profile 'github-copilot' for claude: sets ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_HAIKU_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_SMALL_FAST_MODEL, CLAUDE_CODE_SUBAGENT_MODEL (credential from none)
+```
+
+No file under the temporary SESSIONPLANE_HOME contains the real gh token (`grep -rl` found 0 files).
+
+## AC #5: GET /v1/models returns Messages-capable Claude models from the catalog
+
+| Scenario | What happened | Result |
+| --- | --- | --- |
+| Shape | `{data:[{type:'model', id, display_name, created_at}], has_more:false, first_id, last_id}`, dashed ids, enabled models only (unit tests; the reviewer checked it against the Anthropic SDK models-list type) | Pass |
+| Missing or revoked credential | 401 (unit test) | Pass |
+| Model source failing or absent | 502 (unit test) | Pass |
+
+Claude Code did not call `/v1/models` during the live turn. A debug copy of the bundle that logged routes recorded only `POST /v1/messages?beta=true` (3) and `POST /v1/messages/count_tokens?beta=true` (33).
+
+## AC #6: copilot-proxy transport behind the flag, with base URL, per-session credential and default-model variables
+
+| Scenario | What happened | Result |
+| --- | --- | --- |
+| Flag off | InvalidParams naming `SESSIONPLANE_COPILOT_INFERENCE=1` (unit test) | Pass |
+| No token | live: -32003 "GitHub Copilot has no GitHub token: sign in to GitHub from the extension, or run gh auth login and select the gh token source" | Pass |
+| Signed out, no Copilot | AuthRequired naming the repair step (unit tests) | Pass |
+| Copilot API unreachable | InternalError, no runner or proxy started (unit test) | Pass |
+| Env for the transport | live log above: base URL, auth token, empty API key, Haiku, Sonnet and small-fast defaults, subagent model; Opus unset because Opus is disabled on this account | Pass |
+| Default-model choice | unit tests: stored slot model wins, else first enabled catalog model of the family, dashed; missing family unset; small-fast falls back to the primary model without Haiku | Pass |
+| Session env cannot redirect the base URL | transport variables applied after user env (reviewer checked) | Pass |
+| Real turn with tool use | live transcript: Bash tool_use, tool_result `copilot-e2e-ok`, final text `copilot-e2e-ok`, model `claude-haiku-4-5-20251001` | Pass |
+| Credential lifecycle | unit tests: issued per launch; revoked on exit, unrecoverable error, stop, idle release, replace, failed launch and daemon close; one runner for concurrent resumes; proxy closes 60 s after the last session | Pass |
+| Quota fallback | Copilot as primary ignores the chain; Copilot entries dropped from fallbacks; both logged (unit tests) | Pass |
+
+## AC #8: unit tests
+
+The credential holder, discovery cache, 401 refresh path (increment A, 66 Copilot tests) and the transport environment and lifecycle (43 tests) are covered.
+
+## Deviations from the design
+
+- An `unavailable` Copilot API (network failure) also refuses the launch, reported as InternalError.
+- A copilot-proxy profile ignores stored secrets and the shell's ANTHROPIC_API_KEY (`credential from none`).
+- The transport's connection and model-slot variables override user session env.
+- Default slots come from catalog order, as designed. On this account's real catalog order that picks Sonnet 5.5 and Haiku 5.5.
+
+## Found during verification, not yet acted on
+
+- **Token-count calls.** One short turn made 33 `count_tokens` requests alongside 3 `messages` requests, all forwarded to Copilot. VS Code's proxy answers count_tokens with 501. Whether Copilot bills or rate-limits count_tokens is unknown. Open decision: keep forwarding, or answer locally with 501 and check how Claude Code handles that.
+- **Leftover transcripts.** Each live run left a Claude transcript in `~/.claude/projects/-private-tmp-proxy-evidence-e2e-cwd/`.
+
+## Unverified
+
+- A real account without Copilot.
+- The extension side: the preset, settings, and saving `transport`/`slotModels` (the extension's profile persistence drops them today) all belong to TASK-159.4.
+- Quota fallback or profiles.set mid-turn on a live Copilot session.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -1,8 +1,8 @@
 # Copilot inference for Claude sessions
 
-Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3), the Copilot
-API client and the credential RPCs (TASK-159.6 increments A and B) are built on `feature/task-159-copilot-inference`
-but not wired into launch (section 2, "Implementation"); nothing is on main. Parent task
+Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the daemon
+side of the transport (TASK-159.6) are built on `feature/task-159-copilot-inference`; a live
+Claude session has completed a turn through it; the extension side (TASK-159.4) is not built (section 2, "Implementation"); nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
 
@@ -201,9 +201,44 @@ returns MethodNotFound naming the variable, and status reports `disabled`.
   adds `disabled`, `unavailable`, `checking`). The two must be merged when both reach
   main.
 
-Still open for TASK-159.6: `/v1/models`, the proxy lifecycle,
-credential issue and revocation at runner start and stop, and the default-model
-environment variables (increment C).
+### Implementation (TASK-159.6 increment C)
+
+`ProviderProfile` gains `transport?: 'copilot-proxy'` (`COPILOT_PROXY_TRANSPORT`) and
+`slotModels?: { opus?, sonnet?, haiku?, smallFast? }`. `validateProfile` drops the
+base-URL requirement for this transport, requires the claude harness only, and rejects
+unknown transports.
+
+`CopilotTransport` (`packages/daemon/src/copilot-transport.ts`) owns the shared proxy.
+`prepareCopilotLaunch` in `server.ts` runs in create, resume, `profiles.set` and
+`replaceRunner` before any runner starts or an old runner stops, and refuses with
+InvalidParams (flag off), AuthRequired (no token, signed-out, no-copilot) or
+InternalError (Copilot API unreachable). `issue(sessionId)` starts the proxy if needed
+and revokes any earlier credential for the session; the credential is released on every
+detaching runner status (exit or unrecoverable error), stop, idle release, replace, a
+failed launch and daemon close, and the proxy closes `COPILOT_PROXY_LINGER_MS` (60 s)
+after the last release. Resume is serialized per session.
+
+`resolveProfile` for the transport ignores stored secrets and the ambient key
+(`credentialSource: 'none'`), and sets, after user env, `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY=''` and the `ANTHROPIC_DEFAULT_*_MODEL` and
+`ANTHROPIC_SMALL_FAST_MODEL` variables. Each slot uses the stored slot model, else the
+first enabled catalog model of that family in catalog order, with dots replaced by
+dashes. The family is the first token after `claude` that equals `opus`, `sonnet` or
+`haiku`.
+
+`GET /v1/models` on the proxy returns `{ data: [{ type: 'model', id, display_name,
+created_at }], has_more: false, first_id, last_id }` with enabled models only. Claude
+Code did not call it during a live turn.
+
+Quota fallback ignores the chain when the primary profile uses the transport and drops
+Copilot entries from fallback lists, logging both.
+
+A live turn with tool use completed through the built daemon. That turn also produced
+33 `count_tokens` requests next to 3 `messages` requests; whether to keep forwarding
+count_tokens or answer it locally is an open decision.
+
+Remaining for TASK-159.4: the shipped preset, the settings UI, and saving `transport`
+and `slotModels` in the extension's profile persistence.
 
 ### Endpoint discovery and caching
 
