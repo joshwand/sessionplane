@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  COUNT_TOKENS_UNSUPPORTED_MESSAGE,
   GITHUB_API_VERSION,
   createCopilotProxy,
   type CopilotProxy,
@@ -146,15 +147,36 @@ describe('listener and credentials', () => {
 });
 
 describe('forwarding and header policy', () => {
-  it('forwards messages and count_tokens with body, model and beta unchanged', async () => {
+  it('forwards messages with body, model and beta unchanged', async () => {
     const body = '{"model":"claude-haiku-4.5","stream":false}';
     const beta = 'context-management-2025-06-27,some-future-beta';
     await call({ body, headers: { 'anthropic-beta': beta, 'anthropic-version': '2023-06-01' } });
-    await call({ path: '/v1/messages/count_tokens', body, headers: { 'anthropic-beta': beta } });
-    expect(seen.map((s) => s.url)).toEqual(['/v1/messages', '/v1/messages/count_tokens']);
+    expect(seen.map((s) => s.url)).toEqual(['/v1/messages']);
     expect(seen[0]!.body).toBe(body);
     expect(seen[0]!.headers['anthropic-beta']).toBe(beta);
     expect(seen[0]!.headers['anthropic-version']).toBe('2023-06-01');
+  });
+
+  it('answers a credentialed count_tokens POST locally with 501 and never calls upstream', async () => {
+    const res = await call({ path: '/v1/messages/count_tokens', body: '{"model":"claude-haiku-4.5"}' });
+    expect(res.status).toBe(501);
+    expect(res.headers['content-type']).toBe('application/json');
+    expect(JSON.parse(res.text)).toEqual({
+      type: 'error',
+      error: { type: 'api_error', message: COUNT_TOKENS_UNSUPPORTED_MESSAGE },
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('rejects an uncredentialed count_tokens POST with 401 before reaching the 501 answer', async () => {
+    const res = await call({
+      path: '/v1/messages/count_tokens',
+      body: '{"model":"claude-haiku-4.5"}',
+      auth: null,
+    });
+    expect(res.status).toBe(401);
+    expect(JSON.parse(res.text)).toMatchObject({ error: { type: 'authentication_error' } });
+    expect(seen).toHaveLength(0);
   });
 
   it('sends only allowlisted headers plus GitHub auth, API version and SessionPlane identity', async () => {
