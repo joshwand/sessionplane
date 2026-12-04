@@ -139,7 +139,7 @@ describe('listener and credentials', () => {
   });
 
   it('answers unknown routes with an Anthropic not_found_error', async () => {
-    const res = await call({ path: '/v1/models', method: 'GET' });
+    const res = await call({ path: '/v1/unknown', method: 'GET' });
     expect(res.status).toBe(404);
     expect(JSON.parse(res.text)).toMatchObject({ type: 'error', error: { type: 'not_found_error' } });
   });
