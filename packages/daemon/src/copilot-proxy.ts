@@ -19,6 +19,8 @@ export const MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024;
 export const ROUTE_MESSAGES = '/v1/messages';
 export const ROUTE_COUNT_TOKENS = '/v1/messages/count_tokens';
 export const ROUTE_MODELS = '/v1/models';
+export const COUNT_TOKENS_UNSUPPORTED_MESSAGE =
+  'Token counting is not available through the Copilot proxy';
 const MODELS_UNAVAILABLE_MESSAGE = 'The Copilot model list is unavailable';
 /** CAPI does not report release dates; the SDK's list type requires some RFC 3339 timestamp. */
 const MODEL_CREATED_AT = '1970-01-01T00:00:00Z';
@@ -649,7 +651,11 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     const q = target.indexOf('?');
     const route = q === -1 ? target : target.slice(0, q);
     const search = q === -1 ? '' : target.slice(q);
-    if (req.method === 'POST' && (route === ROUTE_MESSAGES || route === ROUTE_COUNT_TOKENS)) {
+    if (req.method === 'POST' && route === ROUTE_COUNT_TOKENS) {
+      sendError(res, 501, 'api_error', COUNT_TOKENS_UNSUPPORTED_MESSAGE);
+      return;
+    }
+    if (req.method === 'POST' && route === ROUTE_MESSAGES) {
       void forward(req, res, sessionId, route, search);
       return;
     }
