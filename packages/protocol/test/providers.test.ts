@@ -404,3 +404,32 @@ describe('shipped presets', () => {
     expect(modelIdFor(OPENROUTER_PRESET, 'claude-future-9')).toBeUndefined();
   });
 });
+
+describe('validateProfile with the copilot-proxy transport', () => {
+  const copilot: ProviderProfile = {
+    id: 'github-copilot',
+    displayName: 'GitHub Copilot',
+    baseUrl: '',
+    harnesses: ['claude'],
+    transport: 'copilot-proxy',
+    catalog: [{ id: 'claude-sonnet-5.5', canonical: 'claude-sonnet-5.5' }],
+    primaryModel: 'claude-sonnet-5.5',
+    subagentModel: 'claude-sonnet-5.5',
+  };
+
+  it('needs no base URL', () => {
+    expect(validateProfile(copilot)).toEqual([]);
+  });
+
+  it('serves only the claude harness', () => {
+    expect(validateProfile({ ...copilot, harnesses: ['claude', 'codex'] })).toEqual([
+      expect.stringContaining('only the claude harness'),
+    ]);
+  });
+
+  it('still requires a base URL without the transport, and rejects an unknown transport', () => {
+    const { transport: _transport, ...rest } = copilot;
+    expect(validateProfile(rest as ProviderProfile)).toEqual([expect.stringContaining('no base URL')]);
+    expect(validateProfile({ ...copilot, baseUrl: 'https://x.example', transport: 'other' as never })).toEqual([expect.stringContaining('unknown transport')]);
+  });
+});
