@@ -128,6 +128,13 @@ The caller owns the listener lifecycle (start on first Copilot launch, linger cl
 and credential issue and revocation at runner start and stop. Usage survives
 credential revocation and is keyed by session.
 
+The upstream request goes through `node:http`/`node:https`, so it carries exactly the
+allowlisted SDK headers (`anthropic-version`, `anthropic-beta`, `content-type`,
+`accept`, each only if the SDK sent it) plus `authorization`, `X-GitHub-Api-Version`,
+`X-Request-Id`, the SessionPlane `user-agent` and `accept-encoding: identity`, and the
+transport headers `host`, `connection` and `content-length`. `fetch` was rejected
+because it always adds `sec-fetch-mode` and other default headers.
+
 Behaviour beyond the sections below: the credential is read from
 `Authorization: Bearer` only; upstream redirects are refused with 502; the query
 string is forwarded; `retry-after` and request-id headers are passed back; error
@@ -135,7 +142,9 @@ envelopes carry CAPI's `code` both in the message and as an `error.code` field;
 plain-text error bodies are stripped of HTML and tokens and truncated to
 `MAX_ERROR_TEXT_LENGTH`; input and cache tokens come from `message_start` and output
 and `copilot_usage` from the last `message_delta`; the synthetic stream error frame is
-sent only when neither `message_stop` nor an upstream error frame was seen.
+sent only when neither `message_stop` nor an upstream error frame was seen. A stream
+that ends without `message_stop` still adds its usage to the session totals, because
+Copilot bills for the tokens it produced.
 
 Still open for TASK-159.6: discovery and its cache, the 401 refresh-and-retry, 403
 handling beyond conversion, `/v1/models`, and launch wiring.

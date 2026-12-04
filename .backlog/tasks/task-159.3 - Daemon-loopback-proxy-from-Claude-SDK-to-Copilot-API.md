@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:25Z'
-updated_date: '2026-12-03T23:57:13Z'
+updated_date: '2026-12-04T01:14:45Z'
 labels:
   - copilot
   - daemon
@@ -202,6 +202,35 @@ The 31 tests listed above under AC1 to AC4, plus `answers unknown routes with an
 - The 413 response for a body over 64MB has no test, because the test would need a 64MB body.
 - No request went to the real Copilot API.
 - `tsc -b` passing comes from my own run; I did not inspect the build output.
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] (Sonnet subagent) Upstream request now uses node:http(s) instead of fetch so only allowlisted headers plus proxy-added ones are sent; accept-encoding: identity explicit. 33 proxy tests pass, tsc -b clean.
+
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Evidence addendum: outbound header set (user decision 2026-12-03: send exactly the allowlist; count usage of streams that end without message_stop)
+
+Commits 8ae159f and 07501f4 replace fetch with node:http/node:https for the upstream call.
+
+| Check | What happened | Result |
+| --- | --- | --- |
+| Proxy tests | `Tests 33 passed (33)`, exit 0 (2 new: exact upstream header-name set; no accept sent when the SDK sends none) | Pass |
+| Typecheck | `pnpm exec tsc -b`, exit 0 | Pass |
+| Full daemon suite | `Test Files 128 passed | 2 skipped (130)`, `Tests 1387 passed | 5 skipped (1392)`, exit 0 (baseline 1354 + 33) | Pass |
+| Demonstration rerun | exit 0; all other output identical to the first run apart from ports and request ids | Pass |
+
+Headers the fake upstream received for the AC2 request (same SDK input as before, including x-api-key, a claude-cli user-agent, copilot-integration-id and editor-version):
+
+```
+"anthropic-version": "2023-06-01",
+"anthropic-beta": "context-management-2025-06-27,interleaved-thinking-2025-05-14",
+"content-type": "application/json",
+"authorization": "Bearer <the GitHub token from getToken()>",
+"x-github-api-version": "2026-01-09",
+"x-request-id": "6a58b685-562e-48b9-8f70-6d42990326dd",
+"user-agent": "SessionPlane/0.0.0-evidence (claude-agent-sdk/0.3.283)",
+"accept-encoding": "identity",
+"host": "127.0.0.1:52579", "connection": "keep-alive", "content-length": "87"
+```
+
+accept, accept-language and sec-fetch-mode no longer appear. Both items under 'Found during verification, not yet acted on' are resolved: the header set is now exact, and truncated streams counting toward usage is recorded in the design.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
