@@ -112,7 +112,7 @@ gh CLI reader). `provider-profile.ts` gains one branch for the Copilot transport
 | --- | --- |
 | `POST /v1/messages` | Forward to `{api}/v1/messages` (below). |
 | `GET /v1/models` | Return the Messages-capable, policy-enabled Claude models from the CAPI catalog in Anthropic list format (`data[]` of `{type: "model", id, display_name}`, `has_more: false`), with IDs in SDK form. |
-| `POST /v1/messages/count_tokens` | See count_tokens below. |
+| `POST /v1/messages/count_tokens` | Answered locally with 501; see count_tokens below. |
 | anything else | 404 with an Anthropic error envelope (`not_found_error`). |
 
 ### Implementation (TASK-159.3)
@@ -234,8 +234,8 @@ Quota fallback ignores the chain when the primary profile uses the transport and
 Copilot entries from fallback lists, logging both.
 
 A live turn with tool use completed through the built daemon. That turn also produced
-33 `count_tokens` requests next to 3 `messages` requests; whether to keep forwarding
-count_tokens or answer it locally is an open decision.
+33 `count_tokens` requests next to 3 `messages` requests; the proxy now answers
+count_tokens locally (see count_tokens below, TASK-159.7).
 
 Remaining for TASK-159.4: the shipped preset, the settings UI, and saving `transport`
 and `slotModels` in the extension's profile persistence.
@@ -335,10 +335,14 @@ business and enterprise plans may differ.
 
 ### count_tokens
 
-`POST /v1/messages/count_tokens` is forwarded to `{api}/v1/messages/count_tokens`
-with the same header handling; CAPI returns 200 [V]. Only VS Code's proxy answers
-501 [R]. Errors follow the same path as `/v1/messages`. The proxy never estimates a
-token count itself.
+The proxy answers an authenticated `POST /v1/messages/count_tokens` itself with 501
+and an Anthropic `api_error` envelope (`COUNT_TOKENS_UNSUPPORTED_MESSAGE`), and never
+contacts Copilot for it, as VS Code's proxy does [R]. CAPI does serve the route (200
+[V]), but a live turn showed Claude Code sending far more token-count calls than
+inference calls (33 against 3 when forwarded), and whether Copilot bills or rate-limits
+them is unknown. With the local 501, Claude Code tried each count twice (68 local
+answers in one turn) and the turn, including tool use, completed normally [V]. The
+proxy never estimates a token count itself.
 
 ### Streaming
 
