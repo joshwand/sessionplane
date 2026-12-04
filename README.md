@@ -55,7 +55,7 @@ Model switching, provider profiles and worktrees work for both implemented harne
 
 ## Status and requirements
 
-SessionPlane is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
+SessionPlane is pre-1.0, so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
 
 ## Install
 
