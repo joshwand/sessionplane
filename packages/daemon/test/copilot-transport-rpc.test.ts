@@ -196,6 +196,18 @@ describe('launch refusal', () => {
     expect(proxy).toBeUndefined();
   });
 
+  it('network failure maps to InternalError, not AuthRequired, and starts nothing', async () => {
+    await boot(true);
+    userStatus = 500;
+    await signIn();
+    await expect(call('sessions.create', { cwd: root, profile: COPILOT })).rejects.toMatchObject({
+      code: RpcErrorCodes.InternalError,
+      message: expect.stringMatching(/could not be reached/),
+    });
+    expect(runners).toHaveLength(0);
+    expect(proxy).toBeUndefined();
+  });
+
   it('switching to the transport via profiles.set is refused and leaves the current runner', async () => {
     await boot(true);
     const { session } = await call('sessions.create', { cwd: root, profile: PRIMARY });
@@ -228,6 +240,43 @@ describe('credential lifecycle', () => {
     expect(proxy?.live.size).toBe(0);
     expect(proxy?.stopped).toBe(0);
     await vi.waitFor(() => expect(proxy?.stopped).toBe(1));
+  });
+
+  it('revokes the credential and starts the linger when the runner dies with an unrecoverable error', async () => {
+    await call('sessions.create', { cwd: root, profile: COPILOT });
+    expect(proxy?.live.size).toBe(1);
+    runners[0]?.events.onStatus('error', 'transport died', undefined, false);
+    expect(proxy?.live.size).toBe(0);
+    await vi.waitFor(() => expect(proxy?.stopped).toBe(1));
+  });
+
+  it('a recoverable error keeps the runner attached and its credential live', async () => {
+    await call('sessions.create', { cwd: root, profile: COPILOT });
+    runners[0]?.events.onStatus('error', 'turn failed', undefined, true);
+    expect(proxy?.live.size).toBe(1);
+  });
+
+  it('resume that throws before the runner attaches revokes the credential it issued', async () => {
+    const { session } = await call('sessions.create', { cwd: root, profile: COPILOT });
+    await runners[0]?.stop();
+    vi.spyOn(server as never as { applyProfileChain: () => void }, 'applyProfileChain').mockImplementationOnce(() => {
+      throw new Error('chain install failed');
+    });
+    await expect(call('sessions.resume', { sessionId: session.sessionId, profile: COPILOT })).rejects.toThrow(/chain install failed/);
+    expect(runners).toHaveLength(1);
+    expect(proxy?.live.size).toBe(0);
+  });
+
+  it('concurrent resumes of one session attach one runner and keep its credential', async () => {
+    const { session } = await call('sessions.create', { cwd: root, profile: COPILOT });
+    await runners[0]?.stop();
+    await Promise.all([
+      call('sessions.resume', { sessionId: session.sessionId, profile: COPILOT }),
+      call('sessions.resume', { sessionId: session.sessionId, profile: COPILOT }),
+    ]);
+    expect(runners).toHaveLength(2);
+    const token = runners[1]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN'];
+    expect([...(proxy?.live.entries() ?? [])]).toEqual([[token, session.sessionId]]);
   });
 
   it('keeps the proxy through the linger when another launch arrives', async () => {

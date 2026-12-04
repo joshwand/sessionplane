@@ -4,7 +4,7 @@
 import http from 'node:http';
 
 import type { ProviderProfile } from '@sessionplane/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CapiModel } from '../src/copilot-capi.js';
 import { GitHubCredentialHolder } from '../src/copilot-credential.js';
@@ -240,9 +240,9 @@ describe('CopilotTransport lifecycle', () => {
   it('issues a credential per session and revokes the old one on reissue and release', async () => {
     const { transport, proxies } = build();
     await transport.prepare();
-    const first = transport.issue('s1');
-    const other = transport.issue('s2');
-    const second = transport.issue('s1');
+    const first = await transport.issue('s1');
+    const other = await transport.issue('s2');
+    const second = await transport.issue('s1');
     const proxy = proxies[0]!;
     expect(proxy.live.has(first)).toBe(false);
     expect(proxy.live.get(second)).toBe('s1');
@@ -254,8 +254,8 @@ describe('CopilotTransport lifecycle', () => {
   it('closes the proxy after the linger once the last session releases, and not before', async () => {
     const { transport, proxies, timers } = build();
     await transport.prepare();
-    transport.issue('s1');
-    transport.issue('s2');
+    await transport.issue('s1');
+    await transport.issue('s2');
     transport.release('s1');
     expect(timers.filter((t) => !t.cleared)).toHaveLength(0);
     transport.release('s2');
@@ -272,11 +272,11 @@ describe('CopilotTransport lifecycle', () => {
   it('cancels the linger when a new launch arrives and restarts a closed proxy', async () => {
     const { transport, proxies, timers } = build();
     await transport.prepare();
-    transport.issue('s1');
+    await transport.issue('s1');
     transport.release('s1');
     const pending = timers.find((t) => !t.cleared)!;
     await transport.prepare();
-    transport.issue('s2');
+    await transport.issue('s2');
     expect(pending.cleared).toBe(true);
     pending.fn();
     await Promise.resolve();
@@ -289,10 +289,47 @@ describe('CopilotTransport lifecycle', () => {
     expect(proxies).toHaveLength(2);
   });
 
+  it('issue restarts a proxy the linger closed after prepare', async () => {
+    const { transport, proxies, timers } = build();
+    await transport.prepare();
+    timers.filter((t) => !t.cleared).at(-1)?.fn();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(transport.isRunning()).toBe(false);
+    const credential = await transport.issue('s1');
+    expect(proxies).toHaveLength(2);
+    expect(proxies[1]?.live.get(credential)).toBe('s1');
+  });
+
+  it('dispose while the proxy is starting stops that proxy once the start resolves', async () => {
+    const proxies: FakeProxy[] = [];
+    let releaseStart: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { releaseStart = resolve; });
+    const transport = new CopilotTransport(fakeService({ token: 't' }), {
+      userAgent: 'ua',
+      createProxy: (o) => {
+        const p = fakeProxy(o);
+        const start = p.start.bind(p);
+        p.start = async () => { await gate; return start(); };
+        proxies.push(p);
+        return p;
+      },
+    });
+    const preparing = transport.prepare().catch((e: unknown) => e);
+    await vi.waitFor(() => expect(proxies).toHaveLength(1));
+    const disposing = transport.dispose();
+    releaseStart();
+    await disposing;
+    const outcome = await preparing;
+    expect(outcome).toBeInstanceOf(Error);
+    expect(proxies[0]?.stopped).toBe(1);
+    expect(transport.isRunning()).toBe(false);
+  });
+
   it('dispose closes the proxy and clears every credential', async () => {
     const { transport, proxies } = build();
     await transport.prepare();
-    transport.issue('s1');
+    await transport.issue('s1');
     await transport.dispose();
     expect(proxies[0]?.stopped).toBe(1);
     expect(proxies[0]?.live.size).toBe(0);
@@ -325,6 +362,7 @@ describe('CopilotTransport lifecycle', () => {
       );
       const err = await transport.prepare().catch((e: unknown) => e);
       expect(err).toBeInstanceOf(CopilotLaunchRefusal);
+      expect((err as CopilotLaunchRefusal).kind).toBe(kind === 'unavailable' ? 'unavailable' : 'auth');
       expect((err as Error).message).toMatch(text);
       expect(proxies).toHaveLength(0);
     }

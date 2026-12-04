@@ -82,7 +82,7 @@ export function listedModels(catalog: readonly CapiModel[]): CopilotListedModel[
 /** A launch that cannot proceed; `kind` selects the RPC error code. */
 export class CopilotLaunchRefusal extends Error {
   constructor(
-    readonly kind: 'disabled' | 'auth',
+    readonly kind: 'disabled' | 'auth' | 'unavailable',
     message: string,
   ) {
     super(message);
@@ -114,6 +114,8 @@ export interface CopilotTransportOptions {
 export class CopilotTransport {
   private proxy: CopilotProxy | undefined;
   private proxyStart: Promise<CopilotProxy> | undefined;
+  /** Bumped by dispose(); a proxy start from an earlier epoch stops its proxy instead of publishing it. */
+  private epoch = 0;
   private readonly active = new Set<string>();
   private lingerTimer: NodeJS.Timeout | undefined;
   private readonly lingerMs: number;
@@ -159,7 +161,7 @@ export class CopilotTransport {
     } catch (err) {
       const kind = err instanceof CopilotApiError ? err.kind : 'unavailable';
       throw new CopilotLaunchRefusal(
-        'auth',
+        kind === 'unavailable' ? 'unavailable' : 'auth',
         `GitHub Copilot is not available: ${kind === 'signed-out' ? `GitHub rejected the token; ${SIGN_IN_STEP}` : kind === 'no-copilot' ? NO_COPILOT_STEP : UNAVAILABLE_STEP}`,
       );
     }
@@ -169,10 +171,14 @@ export class CopilotTransport {
     return { proxyUrl: proxy.baseUrl(), catalog };
   }
 
-  /** A fresh credential for the session; any earlier one for the same session is revoked. */
-  issue(sessionId: string): string {
-    const proxy = this.proxy;
-    if (proxy === undefined) throw new Error('Copilot proxy is not running');
+  /**
+   * A fresh credential for the session; any earlier one for the same session
+   * is revoked. Starts the proxy again if the linger closed it since prepare().
+   */
+  async issue(sessionId: string): Promise<string> {
+    const service = this.service;
+    if (service === undefined) throw new Error('Copilot transport is not enabled');
+    const proxy = this.proxy ?? (await this.ensureProxy(service));
     proxy.revokeSession(sessionId);
     this.active.add(sessionId);
     this.cancelLinger();
@@ -187,6 +193,7 @@ export class CopilotTransport {
   }
 
   async dispose(): Promise<void> {
+    this.epoch += 1;
     this.cancelLinger();
     this.active.clear();
     await this.closeProxy();
@@ -194,6 +201,7 @@ export class CopilotTransport {
 
   private async ensureProxy(service: CopilotInferenceService): Promise<CopilotProxy> {
     if (this.proxy !== undefined) return this.proxy;
+    const startEpoch = this.epoch;
     this.proxyStart ??= (async () => {
       const proxy = this.createProxy({
         upstream: service.client.upstream(),
@@ -202,6 +210,10 @@ export class CopilotTransport {
         ...(this.options.log !== undefined ? { log: (message) => this.options.log?.(message) } : {}),
       });
       await proxy.start();
+      if (this.epoch !== startEpoch) {
+        await proxy.stop().catch(() => undefined);
+        throw new Error('Copilot transport was disposed while its proxy was starting');
+      }
       this.proxy = proxy;
       return proxy;
     })().finally(() => {
