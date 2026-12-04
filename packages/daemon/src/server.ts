@@ -128,6 +128,13 @@ import {
 } from './worktree.js';
 import { configureLog, describeError, log } from './log.js';
 import { traceRpcEntered, traceRunnerSend } from './latency-trace.js';
+import {
+  copilotInferenceEnabled,
+  CopilotInferenceService,
+  COPILOT_DISABLED_MESSAGE,
+  disabledCopilotInferenceStatus,
+  type CopilotInferenceServiceOptions,
+} from './copilot-inference.js';
 import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -220,6 +227,12 @@ const discoveryProfileSchema = z.object({
   modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
 });
 const modelsDiscoverSchema = z.object({ profile: discoveryProfileSchema, credential: z.string().optional(), refresh: z.boolean().optional() });
+const copilotSetCredentialSchema = z.object({
+  source: z.enum(['vscode', 'gh']),
+  token: z.string().optional(),
+  login: z.string().optional(),
+  clear: z.boolean().optional(),
+})
 const modelShortlistGetSchema = z.object({ key: z.unknown() })
 const modelShortlistStarSchema = z.object({ key: z.unknown(), modelId: z.string(), starred: z.boolean() })
 const modelsListSchema = z.object({ sessionId: z.string().optional(), provider: z.enum(['claude', 'codex']).optional(), refresh: z.boolean().optional() })
@@ -246,6 +259,10 @@ export interface DaemonServerOptions {
    * count how often the directory is actually read.
    */
   listSidecars?: typeof listSidecars;
+  /** Test seam for the Copilot inference feature flag (env SESSIONPLANE_COPILOT_INFERENCE); avoids process.env races. */
+  copilotInferenceEnabled?: boolean;
+  /** Test seam for the Copilot inference service's gh runner, fetch and clock. */
+  copilotInferenceOptions?: Partial<Pick<CopilotInferenceServiceOptions, 'exec' | 'now' | 'clientOptions'>>;
   /** Test seam for the approved feature flag; avoids process.env races. */
   taskTreeEnabled?: boolean;
   /** Test seam for bounded, read-only Codex task discovery. */
@@ -751,6 +768,8 @@ export class DaemonServer {
   private readonly waitingRefreshMs: number;
   private taskRefreshTimer: ReturnType<typeof setInterval> | undefined;
   private readonly taskRefreshMs: number;
+  /** Present only while the Copilot inference feature flag is on. */
+  readonly copilotInference: CopilotInferenceService | undefined;
   private readonly taskTreeEnabled: boolean;
   private readonly detachedJobsEnabled: boolean;
   private readonly scheduleJobEventFlush: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
@@ -881,6 +900,17 @@ export class DaemonServer {
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
     this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
+    this.copilotInference = (options.copilotInferenceEnabled ?? copilotInferenceEnabled())
+      ? new CopilotInferenceService({
+          ...options.copilotInferenceOptions,
+          userAgent: `SessionPlane/${DAEMON_VERSION}`,
+          onCredentialNeeded: () => {
+            for (const connection of this.connections) this.notify(connection, 'copilotInference.credentialNeeded', {});
+          },
+          onStatusChanged: () => void this.broadcastStatus(),
+          log: (message) => log('info', message),
+        })
+      : undefined;
     this.taskTreeEnabled = options.taskTreeEnabled ?? detachedServicesDefaultEnabled();
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? detachedServicesDefaultEnabled();
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
@@ -1190,6 +1220,8 @@ export class DaemonServer {
     if (this.taskService !== undefined) capabilities.taskTree = { rpcVersion: 1, storeVersion: 1 };
     if (this.jobRegistry !== undefined && this.jobOutput !== undefined) capabilities.detachedJobs = { rpcVersion: 1, storeVersion: 1 };
     capabilities.modelShortlist = { rpcVersion: 1 };
+    if (this.copilotInference !== undefined) capabilities.copilotInference = { rpcVersion: 1 };
+    status.copilotInference = this.copilotInference === undefined ? disabledCopilotInferenceStatus() : await this.copilotInference.status();
     if (Object.keys(capabilities).length) status.capabilities = capabilities;
     return status;
   }
@@ -2991,6 +3023,24 @@ export class DaemonServer {
           return { models: this.modelListCache.get(provider) ?? [], source: 'cached' };
         }
         return { models: await this.listModels(p.sessionId) };
+      }
+      case 'copilotInference.setCredential': {
+        const service = this.copilotInference;
+        if (service === undefined) throw new RpcError(RpcErrorCodes.MethodNotFound, COPILOT_DISABLED_MESSAGE);
+        const parsed = copilotSetCredentialSchema.safeParse(params);
+        if (!parsed.success) throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid copilotInference.setCredential params');
+        const { source, token, login, clear } = parsed.data;
+        if (clear !== true && source === 'vscode' && (token === undefined || token === '')) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'copilotInference.setCredential with source vscode needs a token or clear');
+        }
+        if (source === 'gh' && token !== undefined) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'copilotInference.setCredential with source gh reads the token itself; omit token');
+        }
+        try {
+          return { status: await service.setCredential({ source, ...(token === undefined ? {} : { token }), ...(login === undefined ? {} : { login }), ...(clear === true ? { clear } : {}) }) };
+        } catch (err) {
+          throw new RpcError(RpcErrorCodes.AuthRequired, `could not read the gh token (${err instanceof Error ? err.message : 'failed'})`);
+        }
       }
       case 'models.shortlist.get': {
         const parsed = modelShortlistGetSchema.safeParse(params);
@@ -5728,6 +5778,7 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    this.copilotInference?.dispose();
     const completionDelivery = this.jobCompletionDelivery;
     this.jobCompletionDelivery = undefined;
     completionDelivery?.dispose();
