@@ -5,8 +5,9 @@ pool, bundling) is implemented and merged into the integration branch `task-160-
 (section 10), as are subtasks 2 to 6 (TASK-160.4 to 160.8: runner and feed,
 permissions and interruption, item adapters, extension and webview provider
 generalisation), subtasks 8 and 11 (TASK-160.10 models and context, TASK-160.13
-catalog), subtask 7 (TASK-160.9: status, runtime-path setting, pinned download) and
-the subtask 10 investigation (TASK-160.12,
+catalog), subtask 7 (TASK-160.9: status, runtime-path setting, pinned download),
+subtask 9 (TASK-160.11: profiles and the GitHub MCP setting), subtask 12
+(TASK-160.14: JSONL feed and paging) and the subtask 10 investigation (TASK-160.12,
 outcome approved). No Copilot code is on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
@@ -40,7 +41,11 @@ hidden or explain why they are absent.
    (section 4; approved after the subtask 10 investigation).
 3. **Built-in GitHub MCP server.** On by default, controlled by
    `sessionplane.copilot.githubMcpServer` (default true). When false, the runner
-   passes the server name in `disabledMcpServers` [T, session config, exact names].
+   passes the server name in `disabledMcpServers` on create and resume [V]. The
+   extension forwards the setting as `SESSIONPLANE_COPILOT_GITHUB_MCP=0` when the
+   daemon starts, so a change takes effect at the next daemon start. A disabled
+   server stays in `session.rpc.mcp.list()` with status `disabled` rather than
+   disappearing [V].
    The server's registered name is `github-mcp-server` [V]: after the first send,
    `session.rpc.mcp.list()` reports it with source `builtin` and the URL
    `https://api.individual.githubcopilot.com/mcp/readonly`. Before any send the list
@@ -167,8 +172,11 @@ result rather than a fabricated answer (codex-parity rule; compare TASK-66).
   transport on Windows is unverified (section 9).
 - **Credentials.** Profiles pass a session-level `gitHubToken` (or session-level
   BYOK `provider`) into a shared runtime; the types describe per-session identity,
-  routing and quota [T]. If testing shows inference still uses the client identity,
-  fall back to an isolated runtime per credential overlay, the Codex rule.
+  routing and quota [T]. The credentials never enter the runtime's environment, and
+  a unit test shows each session on one shared client receives only its own token;
+  that inference really runs under the session token is not verified live (no
+  second account was available). If testing shows inference still uses the client
+  identity, fall back to an isolated runtime per credential overlay, the Codex rule.
 - **Hosting.** Phase 1 uses `RuntimeConnection.forStdio({ path })` [V]: the runtime
   dies with the daemon, with no orphans or socket bookkeeping. Reject
   `forInProcess()`: experimental FFI, a runtime crash would take down the daemon,
@@ -308,6 +316,19 @@ session. `events.jsonl` matches `getEvents()` [V]. Two sources:
 Paging slices the event array; load-earlier follows `CodexFeed.loadEarlier` with an
 event-index cursor.
 
+The unattached source is `CopilotJsonlFeed`. It reads the
+whole file with plain reads on each subscribe and has no watcher yet, so appends from
+another driver appear on the next subscribe. It keeps file order, skips lines that do
+not parse (including a cut-off last line), passes unknown event types through, and
+snaps each page start back to a `user.message` so a turn is not split. Opening a real
+session this way leaves every file in its directory with the same hash and mtime [V].
+The catalog derives status from the same log (`CopilotLogActivityReader`, cached by
+mtime and size): an open turn or pending permission shows as `running`. It never
+shows `needs-input`, because that raises the sidebar badge and unread tracking for a
+prompt only the other client can answer. A `session.shutdown` closes the open turn
+and pending permissions of the process that wrote it (a later `assistant.turn_start`
+reopens a turn), and a session `checkInUse` reports as free never shows as running.
+
 **Item adapters (`packages/daemon/src/copilot-items.ts`).**
 
 | Copilot events | ChatItem / component |
@@ -376,6 +397,17 @@ jumping to the matching item, unlike Codex. Results group under "Copilot".
   `gitHubToken`) and BYOK (session-level `provider: ProviderConfig` [T], OpenAI-
   compatible or Anthropic). Same-agent switching uses `switchProfile`; resume
   re-supplies the token. Copilot is not a fallback target for Claude or Codex.
+  As built, `ProviderProfile.copilot` is `{kind: 'github-token'}` (the default when
+  absent) or `{kind: 'byok', type?, wireApi?}`. `resolveProfile` returns the token or
+  BYOK provider in `ResolvedProfile.copilot`, never in the environment, and the runner
+  passes it on create and resume. A token-only Copilot profile has no model catalog
+  or primary model; models come from Copilot's own catalog. The credential comes from
+  SecretStorage, else `COPILOT_GITHUB_TOKEN` for a token profile (`OPENAI_API_KEY` or
+  `ANTHROPIC_API_KEY` for BYOK); with neither, create, resume and `profiles.set`
+  fail rather than running under the runtime's default login. `switchProfile` is
+  idle-only. Not yet done: fallback-chain entries are not credential-checked, the
+  settings UI cannot author a BYOK profile (JSON only), and token identity, credential
+  isolation and BYOK routing are verified only against a fake client.
 - **Models.** `listModels()` feeds `models.list` and the per-provider cache; the
   background fetch uses a short-lived pool lease (`model-list-fetch.ts`). Context
   length comes from `capabilities.limits.max_context_window_tokens` (`auto` has
