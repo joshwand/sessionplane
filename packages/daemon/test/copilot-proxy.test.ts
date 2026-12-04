@@ -527,3 +527,28 @@ describe('review fixes', () => {
     await p.stop();
   });
 });
+
+describe('upstream header set', () => {
+  it('sends exactly the allowlisted and proxy-added headers', async () => {
+    await call({
+      headers: {
+        accept: 'application/json',
+        'anthropic-beta': 'b1',
+        'anthropic-version': '2023-06-01',
+        'x-api-key': 'k',
+        'accept-language': 'en',
+        'sec-fetch-mode': 'cors',
+      },
+    });
+    const names = Object.keys(seen[0]!.headers).filter((n) => !['host', 'connection', 'content-length'].includes(n));
+    expect(names.sort()).toEqual(
+      ['accept', 'accept-encoding', 'anthropic-beta', 'anthropic-version', 'authorization', 'content-type', 'user-agent', 'x-github-api-version', 'x-request-id'].sort(),
+    );
+    expect(seen[0]!.headers['accept-encoding']).toBe('identity');
+  });
+
+  it('sends no accept when the SDK sent none', async () => {
+    await call({});
+    expect(seen[0]!.headers['accept']).toBeUndefined();
+  });
+});

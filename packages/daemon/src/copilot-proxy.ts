@@ -6,7 +6,9 @@
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 
 export const LOOPBACK_HOST = '127.0.0.1';
 export const GITHUB_API_VERSION_HEADER = 'X-GitHub-Api-Version';
@@ -20,6 +22,7 @@ export const SSE_DONE_SENTINEL = '[DONE]';
 export const CONNECTION_LOST_MESSAGE = 'Copilot connection lost';
 export const REDIRECT_MESSAGE = 'Unexpected redirect from the Copilot API';
 export const MAX_ERROR_TEXT_LENGTH = 500;
+export const UPSTREAM_ACCEPT_ENCODING = 'identity';
 export const REDACTED = '[redacted]';
 
 /** Upstream response headers copied back to the SDK so retry and tracing hints survive. */
@@ -236,6 +239,44 @@ function sseFrameData(frame: string): string {
     .join('\n');
 }
 
+const NULL_BODY_STATUSES: readonly number[] = [101, 204, 205, 304];
+
+/**
+ * POSTs through node:http(s) so the request carries exactly the given
+ * headers (fetch adds accept-language, sec-fetch-mode and others). Redirects
+ * are never followed; the caller sees the 3xx response.
+ */
+function upstreamRequest(
+  url: string,
+  headers: Record<string, string>,
+  body: Buffer,
+  signal: AbortSignal,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? https : http;
+    const req = transport.request(target, { method: 'POST', headers }, (incoming) => {
+      const responseHeaders = new Headers();
+      for (const [name, value] of Object.entries(incoming.headers)) {
+        if (value === undefined) continue;
+        for (const v of Array.isArray(value) ? value : [value]) responseHeaders.append(name, v);
+      }
+      const status = incoming.statusCode ?? 502;
+      const stream = NULL_BODY_STATUSES.includes(status)
+        ? null
+        : (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>);
+      if (stream === null) incoming.resume();
+      resolve(new Response(stream, { status, headers: responseHeaders }));
+    });
+    const onAbort = (): void => req.destroy(new Error('aborted'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    req.on('error', reject);
+    req.on('close', () => signal.removeEventListener('abort', onAbort));
+    req.end(body);
+  });
+}
+
 export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
   const { upstream, userAgent } = options;
   const headerTimeoutMs = options.headerTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
@@ -329,6 +370,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     headers[GITHUB_API_VERSION_HEADER] = GITHUB_API_VERSION;
     headers['X-Request-Id'] = requestId;
     headers['user-agent'] = userAgent;
+    headers['accept-encoding'] = UPSTREAM_ACCEPT_ENCODING;
     return headers;
   }
 
@@ -469,13 +511,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
       const [baseUrl, token] = await Promise.all([upstream.getBaseUrl(), upstream.getToken()]);
       const url = baseUrl.replace(/\/+$/, '') + route + search;
       log('copilot proxy request', { requestId, route, sessionId });
-      upstreamRes = await fetch(url, {
-        method: 'POST',
-        headers: outboundHeaders(req, token, requestId),
-        body: new Uint8Array(body),
-        signal: controller.signal,
-        redirect: 'manual',
-      });
+      upstreamRes = await upstreamRequest(url, outboundHeaders(req, token, requestId), body, controller.signal);
     } catch (err) {
       clearTimeout(timer);
       if (clientGone) return;
