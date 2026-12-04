@@ -1,11 +1,11 @@
 ---
 id: TASK-159.6
 title: Daemon Copilot API client and GitHub credential plumbing
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-03T16:23:33Z'
-updated_date: '2026-12-04T02:34:09Z'
+updated_date: '2026-12-04T04:59:37Z'
 labels:
   - copilot
   - daemon
@@ -351,3 +351,9 @@ starting: increment A delegated to a Sonnet agent in .claude/worktrees/task-159-
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Daemon side of Copilot inference for Claude sessions, in three increments merged into feature/task-159-copilot-inference as 07e6596. A (44ebc62, 5e74300): in-memory GitHubCredentialHolder, gh token reader, CopilotApiClient with discovery cache, model catalog and the proxy 401 refresh-and-retry. B (847f364, 3d6fa66): copilotInference.setCredential, credentialNeeded, capability, DaemonStatus.copilotInference, SESSIONPLANE_COPILOT_INFERENCE flag. C (5f6e5f3, 1e56c94, 2e78c4b, 2cf6ad4): copilot-proxy profile transport, proxy lifecycle and per-session credentials, launch refusal, default-model variables from the catalog, GET /v1/models, quota-fallback exclusion. Each increment was reviewed adversarially and fixed. Workspace tests pass (daemon 1493, extension 770, keys unset). A live Claude session completed a tool-use turn on Copilot through the built daemon. Follow-ups: count_tokens handling (user chose answering locally), extension side in TASK-159.4. systemArchitecture.md and copilot-claude-transport.md updated.
+<!-- SECTION:FINAL_SUMMARY:END -->
