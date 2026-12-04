@@ -910,7 +910,7 @@ export type CopilotInferenceTokenSource = 'vscode' | 'gh';
  * type is not on this branch, so this one mirrors it and the two should be
  * merged into one when both reach main.
  */
-export type CopilotInferenceState = 'disabled' | 'signed-out' | 'no-copilot' | 'unavailable' | 'available';
+export type CopilotInferenceState = 'disabled' | 'checking' | 'signed-out' | 'no-copilot' | 'unavailable' | 'available';
 
 /** Copilot inference status. Never carries a token. */
 export interface CopilotInferenceStatus {

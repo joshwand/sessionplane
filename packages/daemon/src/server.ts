@@ -133,6 +133,7 @@ import {
   CopilotInferenceService,
   COPILOT_DISABLED_MESSAGE,
   disabledCopilotInferenceStatus,
+  normalizeCredentialText,
   type CopilotInferenceServiceOptions,
 } from './copilot-inference.js';
 import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
@@ -1221,7 +1222,7 @@ export class DaemonServer {
     if (this.jobRegistry !== undefined && this.jobOutput !== undefined) capabilities.detachedJobs = { rpcVersion: 1, storeVersion: 1 };
     capabilities.modelShortlist = { rpcVersion: 1 };
     if (this.copilotInference !== undefined) capabilities.copilotInference = { rpcVersion: 1 };
-    status.copilotInference = this.copilotInference === undefined ? disabledCopilotInferenceStatus() : await this.copilotInference.status();
+    status.copilotInference = this.copilotInference === undefined ? disabledCopilotInferenceStatus() : this.copilotInference.status();
     if (Object.keys(capabilities).length) status.capabilities = capabilities;
     return status;
   }
@@ -3029,8 +3030,13 @@ export class DaemonServer {
         if (service === undefined) throw new RpcError(RpcErrorCodes.MethodNotFound, COPILOT_DISABLED_MESSAGE);
         const parsed = copilotSetCredentialSchema.safeParse(params);
         if (!parsed.success) throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid copilotInference.setCredential params');
-        const { source, token, login, clear } = parsed.data;
-        if (clear !== true && source === 'vscode' && (token === undefined || token === '')) {
+        const { source, clear } = parsed.data;
+        const token = parsed.data.token === undefined ? undefined : normalizeCredentialText(parsed.data.token);
+        const login = parsed.data.login === undefined ? undefined : normalizeCredentialText(parsed.data.login);
+        if ((parsed.data.token !== undefined && token === undefined) || (parsed.data.login !== undefined && login === undefined)) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'copilotInference.setCredential token or login is empty, too long, or has whitespace or control characters');
+        }
+        if (clear !== true && source === 'vscode' && token === undefined) {
           throw new RpcError(RpcErrorCodes.InvalidParams, 'copilotInference.setCredential with source vscode needs a token or clear');
         }
         if (source === 'gh' && token !== undefined) {

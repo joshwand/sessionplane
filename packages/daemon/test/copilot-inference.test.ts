@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CopilotInferenceService, COPILOT_INFERENCE_ENV, copilotInferenceEnabled } from '../src/copilot-inference.js';
-import { GH_AUTH_TOKEN_ARGS, GH_COMMAND, type ExecFileFn } from '../src/copilot-credential.js';
+import { CopilotInferenceService, COPILOT_CREDENTIAL_MAX_LENGTH, COPILOT_INFERENCE_ENV, copilotInferenceEnabled, normalizeCredentialText } from '../src/copilot-inference.js';
+import { GH_AUTH_TOKEN_ARGS, GH_COMMAND, GhTokenError, type ExecFileFn } from '../src/copilot-credential.js';
+import { RpcErrorCodes } from '@sessionplane/protocol';
 import { DaemonServer } from '../src/server.js';
 
 const SECRET = 'ghu_SECRET_TOKEN_VALUE_123';
@@ -18,6 +19,11 @@ function fetchReturning(status: number): typeof fetch {
     status === 200
       ? new Response(JSON.stringify({ endpoints: { api: CAPI_BASE } }), { status })
       : new Response('{}', { status })) as unknown as typeof fetch;
+}
+
+async function settled(service: CopilotInferenceService) {
+  await vi.waitFor(() => expect(service.status().state).not.toBe('checking'));
+  return service.status();
 }
 
 const okExec: ExecFileFn = async () => ({ stdout: `${GH_SECRET}\n` });
@@ -46,14 +52,15 @@ describe('CopilotInferenceService', () => {
 
   it('is signed-out with no token', async () => {
     const { service } = make(fetchReturning(200));
-    expect((await service.status()).state).toBe('signed-out');
+    expect(service.status().state).toBe('signed-out');
   });
 
   it('sets and clears the holder, and status never carries the token', async () => {
     const { service, onStatusChanged } = make(fetchReturning(200));
     const status = await service.setCredential({ source: 'vscode', token: SECRET, login: 'octo' });
     expect(service.holder.get()).toBe(SECRET);
-    expect(status).toEqual({ state: 'available', source: 'vscode', login: 'octo' });
+    expect(status).toMatchObject({ state: 'checking', source: 'vscode', login: 'octo' });
+    expect(await settled(service)).toEqual({ state: 'available', source: 'vscode', login: 'octo' });
     expect(JSON.stringify(status)).not.toContain(SECRET);
     expect(onStatusChanged).toHaveBeenCalled();
     const cleared = await service.setCredential({ source: 'vscode', clear: true });
@@ -68,7 +75,8 @@ describe('CopilotInferenceService', () => {
     [500, 'unavailable'],
   ])('maps a discovery %i to %s', async (httpStatus, state) => {
     const { service } = make(fetchReturning(httpStatus));
-    const status = await service.setCredential({ source: 'vscode', token: SECRET });
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    const status = await settled(service);
     expect(status.state).toBe(state);
     expect(JSON.stringify(status)).not.toContain(SECRET);
   });
@@ -81,13 +89,15 @@ describe('CopilotInferenceService', () => {
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch;
     const { service } = make(failing, { now: () => now });
-    expect((await service.setCredential({ source: 'vscode', token: SECRET })).state).toBe('unavailable');
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    expect((await settled(service)).state).toBe('unavailable');
     const first = calls;
-    await service.status();
+    service.status();
     expect(calls).toBe(first);
     now += 60_000;
-    await service.status();
-    expect(calls).toBeGreaterThan(first);
+    expect(service.status().state).toBe('unavailable');
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(first));
+    await settled(service);
   });
 
   it('broadcasts credentialNeeded when the vscode source needs a fresh token', async () => {
@@ -116,7 +126,7 @@ describe('CopilotInferenceService', () => {
     expect(onCredentialNeeded).not.toHaveBeenCalled();
   });
 
-  it('clears the holder and throws when gh fails', async () => {
+  it('clears the holder and throws when gh is missing', async () => {
     const exec: ExecFileFn = async () => {
       throw Object.assign(new Error('x'), { code: 'ENOENT' });
     };
@@ -124,6 +134,150 @@ describe('CopilotInferenceService', () => {
     await service.setCredential({ source: 'vscode', token: SECRET });
     await expect(service.setCredential({ source: 'gh' })).rejects.toThrow(/gh CLI was not found/);
     expect(service.holder.get()).toBeUndefined();
+  });
+
+  it('clears the holder when gh is not logged in', async () => {
+    const exec: ExecFileFn = async () => ({ stdout: '\n' });
+    const { service } = make(fetchReturning(200), { exec });
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await expect(service.setCredential({ source: 'gh' })).rejects.toBeInstanceOf(GhTokenError);
+    expect(service.holder.get()).toBeUndefined();
+  });
+
+  it.each(['ETIMEDOUT', 'EOTHER'])('keeps the current token on a transient gh failure (%s)', async (code) => {
+    const exec: ExecFileFn = async () => {
+      throw Object.assign(new Error('x'), { code, killed: code === 'ETIMEDOUT' });
+    };
+    const { service } = make(fetchReturning(200), { exec });
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await expect(service.setCredential({ source: 'gh' })).rejects.toBeInstanceOf(GhTokenError);
+    expect(service.holder.get()).toBe(SECRET);
+  });
+
+  it('broadcasts the status once per setCredential', async () => {
+    const { service, onStatusChanged } = make(fetchReturning(200), { exec: okExec });
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    expect(onStatusChanged).toHaveBeenCalledTimes(1);
+    await service.setCredential({ source: 'gh' });
+    expect(onStatusChanged).toHaveBeenCalledTimes(2);
+    await service.setCredential({ source: 'gh', clear: true });
+    expect(onStatusChanged).toHaveBeenCalledTimes(3);
+  });
+
+  describe('overlapping requests', () => {
+    function deferredExec() {
+      let release: (token: string) => void = () => undefined;
+      const exec: ExecFileFn = () => new Promise((resolve) => { release = (token) => resolve({ stdout: `${token}\n` }); });
+      return { exec, release: (token: string) => release(token) };
+    }
+
+    it('a vscode set while gh is pending keeps the vscode token and source', async () => {
+      const { exec, release } = deferredExec();
+      const { service } = make(fetchReturning(200), { exec });
+      const ghCall = service.setCredential({ source: 'gh' });
+      await service.setCredential({ source: 'vscode', token: SECRET });
+      release(GH_SECRET);
+      await ghCall;
+      expect(service.holder.get()).toBe(SECRET);
+      expect(service.getSource()).toBe('vscode');
+    });
+
+    it('a clear while gh is pending leaves the holder empty', async () => {
+      const { exec, release } = deferredExec();
+      const { service } = make(fetchReturning(200), { exec });
+      const ghCall = service.setCredential({ source: 'gh' });
+      await service.setCredential({ source: 'gh', clear: true });
+      release(GH_SECRET);
+      await ghCall;
+      expect(service.holder.get()).toBeUndefined();
+    });
+
+    it('a gh refresh started before switching to vscode does not set the gh token', async () => {
+      const { exec, release } = deferredExec();
+      const { service } = make(fetchReturning(200), { exec });
+      service.holder.set('ghu_OLD');
+      service.holder.setFreshTokenRequester(undefined);
+      // Register the gh requester through a gh setCredential that finishes first.
+      const first = service.setCredential({ source: 'gh' });
+      release('gho_FIRST');
+      await first;
+      const refresh = service.holder.requestFresh(200);
+      refresh.catch(() => undefined);
+      await service.setCredential({ source: 'vscode', token: SECRET });
+      release(GH_SECRET);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(service.holder.get()).toBe(SECRET);
+      await expect(refresh).resolves.toBe(SECRET);
+    });
+
+    it('a failed gh read from an older generation neither clears nor throws over a newer token', async () => {
+      const exec: ExecFileFn = () => new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('x'), { code: 'ENOENT' })), 10));
+      const { service } = make(fetchReturning(200), { exec });
+      const ghCall = service.setCredential({ source: 'gh' });
+      await service.setCredential({ source: 'vscode', token: SECRET });
+      await ghCall;
+      expect(service.holder.get()).toBe(SECRET);
+    });
+  });
+
+  it('does not record a probe result for a token that changed during the probe', async () => {
+    let release: () => void = () => undefined;
+    const slow = (async () => {
+      await new Promise<void>((r) => { release = r; });
+      return new Response('{}', { status: 401 });
+    }) as unknown as typeof fetch;
+    const { service } = make(slow);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    expect(service.status().state).toBe('checking');
+    service.holder.set('ghu_OTHER');
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(service.status().state).toBe('checking');
+  });
+
+  it('status returns immediately without waiting for the probe and broadcasts when it finishes', async () => {
+    let release: () => void = () => undefined;
+    const slow = (async () => {
+      await new Promise<void>((r) => { release = r; });
+      return new Response(JSON.stringify({ endpoints: { api: CAPI_BASE } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const { service, onStatusChanged } = make(slow);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    const calls = onStatusChanged.mock.calls.length;
+    expect(service.status().state).toBe('checking');
+    release();
+    await vi.waitFor(() => expect(service.status().state).toBe('available'));
+    expect(onStatusChanged.mock.calls.length).toBe(calls + 1);
+  });
+
+  it('does not ask clients for a token after a clear', async () => {
+    const { service, onCredentialNeeded } = make(fetchReturning(200));
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await service.setCredential({ source: 'vscode', clear: true });
+    const pending = service.holder.requestFresh(20);
+    await expect(pending).rejects.toThrow();
+    expect(onCredentialNeeded).not.toHaveBeenCalled();
+  });
+
+  it('dispose unsubscribes the holder listener', async () => {
+    const { service, onStatusChanged } = make(fetchReturning(200));
+    service.dispose();
+    onStatusChanged.mockClear();
+    service.holder.set('ghu_AFTER_DISPOSE');
+    expect(onStatusChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('normalizeCredentialText', () => {
+  it('trims and rejects empty, whitespace, control characters and over-long values', () => {
+    expect(normalizeCredentialText('  abc  ')).toBe('abc');
+    expect(normalizeCredentialText('   ')).toBeUndefined();
+    expect(normalizeCredentialText('')).toBeUndefined();
+    expect(normalizeCredentialText('a b')).toBeUndefined();
+    expect(normalizeCredentialText('a\u0000b')).toBeUndefined();
+    expect(normalizeCredentialText('a\nb')).toBeUndefined();
+    expect(normalizeCredentialText('x'.repeat(COPILOT_CREDENTIAL_MAX_LENGTH))).toBeDefined();
+    expect(normalizeCredentialText('x'.repeat(COPILOT_CREDENTIAL_MAX_LENGTH + 1))).toBeUndefined();
   });
 });
 
@@ -190,15 +344,17 @@ describe('copilotInference.setCredential over the WebSocket', () => {
     expect(before.capabilities.copilotInference).toEqual({ rpcVersion: 1 });
     expect(before.copilotInference.state).toBe('signed-out');
     const result = await call('copilotInference.setCredential', { source: 'vscode', token: SECRET, login: 'octo' });
-    expect(result.status).toEqual({ state: 'available', source: 'vscode', login: 'octo' });
+    expect(result.status).toMatchObject({ state: 'checking', source: 'vscode', login: 'octo' });
     expect(server.copilotInference?.holder.get()).toBe(SECRET);
+    await vi.waitFor(async () => expect((await call('daemon.status')).copilotInference.state).toBe('available'));
     const status = await call('daemon.status');
-    expect(status.copilotInference.state).toBe('available');
     await call('copilotInference.setCredential', { source: 'vscode', clear: true });
     expect(server.copilotInference?.holder.get()).toBeUndefined();
     expect((await call('daemon.status')).copilotInference.state).toBe('signed-out');
     await new Promise((r) => setTimeout(r, 50));
-    const everything = JSON.stringify([result, status, notifications]) + readFileSync(logPath, 'utf8');
+    const logText = readFileSync(logPath, 'utf8');
+    expect(logText.length).toBeGreaterThan(0);
+    const everything = JSON.stringify([result, status, notifications]) + logText;
     expect(everything).not.toContain(SECRET);
     expect(notifications.some((n) => n.method === 'daemon.status')).toBe(true);
   });
@@ -208,6 +364,21 @@ describe('copilotInference.setCredential over the WebSocket', () => {
     await expect(call('copilotInference.setCredential', { source: 'vscode' })).rejects.toThrow(/needs a token or clear/);
     await expect(call('copilotInference.setCredential', { source: 'gh', token: SECRET })).rejects.toThrow(/omit token/);
     await expect(call('copilotInference.setCredential', { source: 'other' })).rejects.toThrow(/Invalid/);
+    for (const token of ['   ', 'a b', 'a\u0000b', 'x'.repeat(COPILOT_CREDENTIAL_MAX_LENGTH + 1)]) {
+      await expect(call('copilotInference.setCredential', { source: 'vscode', token })).rejects.toThrow(/empty, too long/);
+    }
+    await expect(call('copilotInference.setCredential', { source: 'vscode', token: SECRET, login: 'a b' })).rejects.toThrow(/empty, too long/);
+  });
+
+  it('answers a failed gh read with AuthRequired and a fixed message', async () => {
+    const exec: ExecFileFn = async () => {
+      throw Object.assign(new Error('boom'), { code: 'ENOENT' });
+    };
+    const { call } = await start(true, { copilotInferenceOptions: { exec, clientOptions: { fetchFn: fetchReturning(200) } } });
+    await expect(call('copilotInference.setCredential', { source: 'gh' })).rejects.toMatchObject({
+      code: RpcErrorCodes.AuthRequired,
+      message: expect.stringContaining('could not read the gh token'),
+    });
   });
 
   it('reads the gh token itself for the gh source and keeps it out of responses', async () => {

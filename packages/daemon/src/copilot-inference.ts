@@ -6,7 +6,7 @@
 import type { CopilotInferenceState, CopilotInferenceStatus, CopilotInferenceTokenSource } from '@sessionplane/protocol';
 
 import { CopilotApiClient, CopilotApiError, type CopilotApiClientOptions } from './copilot-capi.js';
-import { GitHubCredentialHolder, readGhToken, type ExecFileFn } from './copilot-credential.js';
+import { GhTokenError, GitHubCredentialHolder, readGhToken, type ExecFileFn } from './copilot-credential.js';
 
 /** Daemon environment variable that turns Copilot inference on; any other value leaves it off. */
 export const COPILOT_INFERENCE_ENV = 'SESSIONPLANE_COPILOT_INFERENCE';
@@ -16,6 +16,10 @@ export const AVAILABILITY_FAILURE_TTL_MS = 30_000;
 
 export const COPILOT_DISABLED_MESSAGE =
   `Copilot inference is off; start the daemon with ${COPILOT_INFERENCE_ENV}=${COPILOT_INFERENCE_ENABLED_VALUE} to enable it`;
+/** Longest token or login accepted by setCredential. */
+export const COPILOT_CREDENTIAL_MAX_LENGTH = 4096;
+const CREDENTIAL_FORBIDDEN_CHARS = /[\s\u0000-\u001f\u007f]/;
+const CHECKING_MESSAGE = 'Checking Copilot availability';
 const SIGNED_OUT_MESSAGE = 'No GitHub token; sign in to GitHub from the extension or run gh auth login';
 const SIGNED_OUT_REJECTED_MESSAGE = 'GitHub rejected the token; sign in again';
 const NO_COPILOT_MESSAGE = 'This GitHub account has no Copilot plan';
@@ -28,6 +32,16 @@ export function copilotInferenceEnabled(env: NodeJS.ProcessEnv = process.env): b
 export function disabledCopilotInferenceStatus(): CopilotInferenceStatus {
   return { state: 'disabled', message: COPILOT_DISABLED_MESSAGE };
 }
+
+/** Trims a token or login and returns it, or undefined when it is empty, too long or has whitespace or control characters. */
+export function normalizeCredentialText(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > COPILOT_CREDENTIAL_MAX_LENGTH) return undefined;
+  return CREDENTIAL_FORBIDDEN_CHARS.test(trimmed) ? undefined : trimmed;
+}
+
+/** gh failures that mean there is no usable gh login; other failures are transient and keep the current token. */
+const GH_CLEARING_CODES: readonly string[] = ['gh-missing', 'gh-not-logged-in'];
 
 export interface CopilotInferenceServiceOptions {
   userAgent: string;
@@ -42,11 +56,21 @@ export interface CopilotInferenceServiceOptions {
   clientOptions?: Partial<Omit<CopilotApiClientOptions, 'holder' | 'userAgent' | 'log'>>;
 }
 
+interface ProbeResult {
+  token: string;
+  kind: CopilotApiError['kind'] | undefined;
+  at: number;
+}
+
 export class CopilotInferenceService {
   readonly holder = new GitHubCredentialHolder();
   readonly client: CopilotApiClient;
   private source: CopilotInferenceTokenSource | undefined;
-  private lastFailure: { kind: CopilotApiError['kind']; status: number | undefined; at: number } | undefined;
+  private probeResult: ProbeResult | undefined;
+  private probeInflight: string | undefined;
+  /** Bumped by every setCredential; an asynchronous gh read from an older generation is dropped. */
+  private generation = 0;
+  private mutating = false;
   private readonly exec: ExecFileFn | undefined;
   private readonly log: (message: string) => void;
   private readonly now: () => number;
@@ -63,8 +87,8 @@ export class CopilotInferenceService {
       log: (message) => this.log(message),
     });
     this.unsubscribe = this.holder.onChange(() => {
-      this.lastFailure = undefined;
-      this.options.onStatusChanged?.();
+      this.probeResult = undefined;
+      if (!this.mutating) this.options.onStatusChanged?.();
     });
   }
 
@@ -73,8 +97,10 @@ export class CopilotInferenceService {
   }
 
   /**
-   * Applies a setCredential request. For `gh` the daemon reads the token
-   * itself and a failure is thrown to the caller after the holder is cleared.
+   * Applies a setCredential request and broadcasts the status change once.
+   * For `gh` the daemon reads the token itself; a read that finishes after a
+   * newer setCredential is dropped. Only a missing or logged-out gh clears the
+   * holder; a transient gh failure keeps the current token and is thrown.
    */
   async setCredential(params: {
     source: CopilotInferenceTokenSource;
@@ -82,52 +108,88 @@ export class CopilotInferenceService {
     login?: string;
     clear?: boolean;
   }): Promise<CopilotInferenceStatus> {
+    const generation = ++this.generation;
     this.source = params.source;
-    this.holder.setFreshTokenRequester(params.source === 'gh' ? () => this.requestGhToken() : () => this.options.onCredentialNeeded());
+    this.holder.setFreshTokenRequester(
+      params.clear === true ? undefined : params.source === 'gh' ? () => this.requestGhToken() : () => this.options.onCredentialNeeded(),
+    );
     if (params.clear === true) {
-      this.holder.clear();
+      this.mutate(() => this.holder.clear());
     } else if (params.source === 'vscode') {
-      this.holder.set(params.token as string, params.login);
+      this.mutate(() => this.holder.set(params.token as string, params.login));
     } else {
+      let token: string;
       try {
-        this.holder.set(await readGhToken(this.exec), params.login);
+        token = await readGhToken(this.exec);
       } catch (err) {
-        this.holder.clear();
-        this.options.onStatusChanged?.();
+        if (generation !== this.generation) return this.status();
+        if (err instanceof GhTokenError && GH_CLEARING_CODES.includes(err.code)) {
+          this.mutate(() => this.holder.clear());
+          this.options.onStatusChanged?.();
+        }
         throw err;
       }
+      if (generation !== this.generation) return this.status();
+      this.mutate(() => this.holder.set(token, params.login));
     }
     this.options.onStatusChanged?.();
     return this.status();
   }
 
-  /** Re-runs gh; the holder's waiters see the token through set(). */
+  /** Runs a holder change without the per-change broadcast, so the caller broadcasts once. */
+  private mutate(change: () => void): void {
+    this.mutating = true;
+    try {
+      change();
+    } finally {
+      this.mutating = false;
+    }
+  }
+
+  /** Re-runs gh; the holder's waiters see the token through set(). A result from an older generation is dropped. */
   private requestGhToken(): void {
+    const generation = this.generation;
     readGhToken(this.exec).then(
-      (token) => this.holder.set(token, this.holder.getLogin()),
+      (token) => {
+        if (generation === this.generation) this.holder.set(token, this.holder.getLogin());
+      },
       (err: unknown) => this.log(`gh token refresh failed: ${err instanceof Error ? err.name : 'error'}`),
     );
   }
 
-  /** Availability derived from the holder and, when a token is present, one cached discovery probe. */
-  async status(): Promise<CopilotInferenceStatus> {
+  /**
+   * Last known availability, returned immediately. With a token and no usable
+   * probe result it reports `checking` and probes in the background; the status
+   * change is broadcast when the probe finishes.
+   */
+  status(): CopilotInferenceStatus {
     const base: CopilotInferenceStatus = { state: 'available' };
     if (this.source !== undefined) base.source = this.source;
     const login = this.holder.getLogin();
     if (login !== undefined) base.login = login;
-    if (this.holder.get() === undefined) return { ...base, state: 'signed-out', message: SIGNED_OUT_MESSAGE };
-    if (this.lastFailure !== undefined && this.now() - this.lastFailure.at < AVAILABILITY_FAILURE_TTL_MS) {
-      return { ...base, ...describeFailure(this.lastFailure.kind) };
-    }
+    const token = this.holder.get();
+    if (token === undefined) return { ...base, state: 'signed-out', message: SIGNED_OUT_MESSAGE };
+    const result = this.probeResult?.token === token ? this.probeResult : undefined;
+    const stale = result !== undefined && result.kind !== undefined && this.now() - result.at >= AVAILABILITY_FAILURE_TTL_MS;
+    if (result === undefined || stale) void this.probe(token);
+    if (result === undefined) return { ...base, state: 'checking', message: CHECKING_MESSAGE };
+    return result.kind === undefined ? base : { ...base, ...describeFailure(result.kind) };
+  }
+
+  private async probe(token: string): Promise<void> {
+    if (this.probeInflight === token) return;
+    this.probeInflight = token;
+    const previous = this.probeResult?.token === token ? this.probeResult.kind : 'pending';
+    let kind: CopilotApiError['kind'] | undefined;
     try {
       await this.client.getBaseUrl();
-      this.lastFailure = undefined;
-      return base;
     } catch (err) {
-      const kind = err instanceof CopilotApiError ? err.kind : 'unavailable';
-      this.lastFailure = { kind, status: err instanceof CopilotApiError ? err.status : undefined, at: this.now() };
-      return { ...base, ...describeFailure(kind) };
+      kind = err instanceof CopilotApiError ? err.kind : 'unavailable';
     }
+    if (this.probeInflight === token) this.probeInflight = undefined;
+    if (this.holder.get() !== token) return;
+    this.probeResult = { token, kind, at: this.now() };
+    if (previous !== kind) this.options.onStatusChanged?.();
   }
 
   dispose(): void {
