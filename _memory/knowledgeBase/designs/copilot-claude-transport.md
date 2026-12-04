@@ -1,8 +1,8 @@
 # Copilot inference for Claude sessions
 
-Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) is built and
-unit-tested on `feature/task-159-copilot-inference` but not wired into launch
-(section 2, "Implementation"); nothing is on main. Parent task
+Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the Copilot
+API client (TASK-159.6 increment A) are built on `feature/task-159-copilot-inference`
+but not wired into launch (section 2, "Implementation"); nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
 
@@ -146,8 +146,34 @@ sent only when neither `message_stop` nor an upstream error frame was seen. A st
 that ends without `message_stop` still adds its usage to the session totals, because
 Copilot bills for the tokens it produced.
 
-Still open for TASK-159.6: discovery and its cache, the 401 refresh-and-retry, 403
-handling beyond conversion, `/v1/models`, and launch wiring.
+### Implementation (TASK-159.6 increment A)
+
+`packages/daemon/src/copilot-credential.ts` holds `GitHubCredentialHolder` (in-memory
+token and login, change listeners, `setFreshTokenRequester` and `requestFresh`, which
+coalesces concurrent calls and times out after `FRESH_TOKEN_TIMEOUT_MS`) and
+`readGhToken`, which runs `gh auth token --hostname github.com` through `execFile` and
+maps failures to `gh-missing`, `gh-not-logged-in`, `gh-timeout` or `gh-failed`. The gh
+refresh on a 401 works by registering a requester that re-runs gh.
+
+`packages/daemon/src/copilot-capi.ts` holds `CopilotApiClient` (`getBaseUrl`,
+`getCatalog`, `upstream()`, `invalidate`, `dispose`). Discovery and the catalog share
+one cache entry per token hash. Invalidation from a response drops only the entry for
+the token that got it. A token change during discovery retries once with the current
+token. A non-https `endpoints.api` is refused. Errors are `CopilotApiError` with kind
+`signed-out` (discovery 401), `no-copilot` (403 or 404) or `unavailable`.
+`getCatalog()` returns every Claude model whose `supported_endpoints` includes
+`/v1/messages`, typed `CapiModel { id, displayName, policyState, enabled }`; these
+fields were checked against the real model list.
+
+`CopilotUpstream` gained `onUnauthorized(rejectedToken)` and `onForbidden(rejectedToken)`.
+On a 401 the proxy retries once if `onUnauthorized` returns a different token, and
+otherwise answers `401 authentication_error` with `SIGN_IN_REQUIRED_MESSAGE`. Any final
+403 calls `onForbidden` and is passed through.
+
+Still open for TASK-159.6: the `copilotInference.setCredential` and `credentialNeeded`
+RPCs, the feature flag, daemon status (increment B); `/v1/models`, the proxy lifecycle,
+credential issue and revocation at runner start and stop, and the default-model
+environment variables (increment C).
 
 ### Endpoint discovery and caching
 
