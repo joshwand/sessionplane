@@ -1,11 +1,11 @@
 ---
 id: TASK-159.7
 title: Answer count_tokens locally in the Copilot proxy
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-04T05:00:24Z'
-updated_date: '2026-12-04T05:12:13Z'
+updated_date: '2026-12-04T05:58:26Z'
 labels:
   - copilot
   - daemon
@@ -120,3 +120,9 @@ starting: delegating the proxy change to a Haiku agent in .claude/worktrees/task
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] The Copilot proxy answers POST /v1/messages/count_tokens locally with 501 api_error and never forwards it (commit 4e3f6a8, merged into feature/task-159-copilot-inference as e20310d). Live: a tool-use turn completed; Claude Code retried each count once (68 local answers, 0 to Copilot) and logged no errors. Proxy and transport tests 78 passed; other packages pass; daemon suite showed load-related failures in untouched files (tracked separately). Design and systemArchitecture.md updated.
+<!-- SECTION:FINAL_SUMMARY:END -->
