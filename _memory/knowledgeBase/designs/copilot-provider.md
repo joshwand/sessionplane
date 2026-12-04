@@ -7,7 +7,8 @@ permissions and interruption, item adapters, extension and webview provider
 generalisation), subtasks 8 and 11 (TASK-160.10 models and context, TASK-160.13
 catalog), subtask 7 (TASK-160.9: status, runtime-path setting, pinned download),
 subtask 9 (TASK-160.11: profiles and the GitHub MCP setting), subtask 12
-(TASK-160.14: JSONL feed and paging) and the subtask 10 investigation (TASK-160.12,
+(TASK-160.14: JSONL feed and paging), subtask 13 (TASK-160.15: resume and the
+in-use confirmation) and the subtask 10 investigation (TASK-160.12,
 outcome approved). No Copilot code is on main yet. Evidence: the TASK-160.1 spike
 (`spikes/copilot-sdk/FINDINGS.md` and `drive.mjs`, on branch
 `worktree-agent-a9602e7179fcb80eb` until merged), SDK 1.0.34 type definitions
@@ -286,8 +287,25 @@ catalog slice. Consequences:
   - before `sessions.resume` or a send, the daemon re-checks that id; if in use, the
     user confirms that sending from SessionPlane interleaves with the other driver.
     It warns rather than refuses, because the check can be stale in both directions,
-    the runtime does not refuse, and a stalled CLI must stay recoverable;
-  - the tab re-checks when it regains focus.
+    the runtime does not refuse, and a stalled CLI must stay recoverable. As built:
+    the daemon checks before `sessions.resume` and before sends on a Copilot runner
+    the user has not confirmed (`sessions.send` never resumes; with no runner it
+    returns NotAttached, so the prompt normally appears at resume). If another
+    process holds the session it rejects with `SessionInUseElsewhere` (-32024)
+    unless the request carries `confirmInUseElsewhere: true`; a missing or failing
+    check proceeds with a logged warning. A confirmation covers that runner only
+    (a replacement runner asks again). The extension catches -32024 in one helper,
+    shows a modal warning with "Continue anyway", and retries with the flag; on
+    cancel nothing is resumed or sent and the draft stays queued [V daemon side,
+    live; prompt unit-tested only];
+  - the tab re-checks when it regains focus (not built yet).
+- **Resume.** A resume names no model unless the user picked one: the SDK forwards
+  `model` only when set and the runtime keeps the persisted model [V]; the runner
+  reports it from the newest `session.model_change`, else `selectedModel` of
+  `session.start`/`session.resume`. On attach the daemon replaces a read-only
+  `CopilotJsonlFeed` with the live `CopilotFeed` and moves open subscriptions
+  across. `session.resume` produces no item and no status change. A session with no
+  writes is absent from the catalog, so resuming it returns not-found.
 - Two runtimes can resume and send to one session at the same time [V]. Both append to
   one `events.jsonl` without corrupting lines, but turns interleave, the `parentId`
   chain forks (each runtime keeps its own tail), and each process appends its own
