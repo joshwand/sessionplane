@@ -12,6 +12,8 @@ By default a session uses whatever authentication the Claude or Codex CLI alread
 
 The `anthropic` profile serves the Claude harness only, since Anthropic speaks the Messages API and not the OpenAI-compatible wire format Codex needs.
 
+A fourth profile, `github-copilot` ("GitHub Copilot (unofficial)"), runs Claude sessions on your GitHub Copilot plan. It is off until you turn it on; see [GitHub Copilot (unofficial)](#github-copilot-unofficial).
+
 ## Setting one up
 
 1. Store the API key: run `SessionPlane: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, SessionPlane uses that and you can skip this step; `SessionPlane: Show Provider Credential Source...` reports which one is in play, and `SessionPlane: Clear Provider API Key...` removes a stored key.
@@ -30,6 +32,40 @@ The `anthropic` profile serves the Claude harness only, since Anthropic speaks t
 Both settings are window-scoped, so a workspace `.vscode/settings.json` can override your user settings per project. Leave `primaryProfile` empty to keep the CLI's own authentication. The new-session picker opens on the CLI-auth row; press Enter there to use local CLI auth, or explicitly choose a profile row to use its endpoint. A profile named for a harness it does not serve is rejected with a warning and the session runs unprofiled.
 
 The profile is bound at session creation and recorded per session, so a restarted session re-resolves the same profile. Changing the setting affects new sessions, not running ones.
+
+## GitHub Copilot (unofficial)
+
+The `github-copilot` profile keeps the Claude agent (its tools, transcripts and permissions) and sends the model requests to GitHub Copilot instead of Anthropic, so the turns are billed to your Copilot plan. You need a GitHub account with Copilot. No Anthropic key is involved.
+
+**Risk.** SessionPlane reaches Copilot through an endpoint GitHub has not documented for third-party tools. GitHub has not approved this use and could change the endpoint or restrict accounts that use it. Every request counts against your Copilot credits. Use it at your own risk. SessionPlane shows this notice the first time you select the profile and stores your acceptance with a notice version, so it asks again if the wording changes. The profile keeps the "(unofficial)" label wherever its name appears, including the session header and the profile picker.
+
+**Turning it on.**
+
+1. Set `sessionplane.copilotInference.enabled` to `true` and run `SessionPlane: Restart Daemon` so the daemon picks it up. The setting is machine-scoped: a workspace cannot turn it on for you, and the profile is offered only in trusted workspaces.
+2. Choose "GitHub Copilot (unofficial)" in New Session with Provider, or set `"sessionplane.claude.primaryProfile": "github-copilot"`. Accept the risk notice.
+3. Sign in to GitHub when VS Code asks. `SessionPlane: Sign In to GitHub for Copilot (unofficial)` repeats this step.
+
+**Where the GitHub token comes from.** `sessionplane.copilotInference.tokenSource` chooses one source and SessionPlane never falls back to the other, because they can be different accounts:
+
+| Value | Behaviour |
+| --- | --- |
+| `vscode` (default) | VS Code's GitHub sign-in, with the `read:user` and `user:email` scopes. VS Code asks for your consent and owns the stored session. |
+| `gh` | The GitHub CLI's token from `gh auth token`. It usually carries broader scopes (such as `repo` and `workflow`) than this feature needs. |
+
+The token stays in the daemon's memory. It is not written to disk, to settings, or to the Claude process's environment; Claude only sees a loopback address and a per-session credential that stops working when the session ends.
+
+**Models.** Claude Code's built-in default model names do not all exist on Copilot, so each Claude Code model slot is set from the Copilot model list: Opus, Sonnet and Haiku default to the first enabled model of that family. In SessionPlane Settings, open the GitHub Copilot profile to choose a different model for any slot. Background requests (titles, summaries) use the Haiku model, or the primary model when no Haiku model is enabled. Models that Copilot only offers to registered integrators are not available.
+
+**When something is wrong.** SessionPlane checks before a session starts and tells you what to do instead of starting a turn that would fail:
+
+| Message says | Meaning and fix |
+| --- | --- |
+| The profile is turned off, or the daemon has no Copilot support | Turn on `sessionplane.copilotInference.enabled`, then run `SessionPlane: Restart Daemon`. |
+| Sign in to GitHub | No GitHub session (or gh login). Run the sign-in command, or `gh auth login` for the `gh` source. |
+| The account has no Copilot plan | The signed-in account is not entitled to Copilot. Sign in with another account or switch `tokenSource`. |
+| The Copilot API could not be reached | Check your network and try again. |
+
+The Copilot profile is never used as a quota fallback target.
 
 ## Session and profile environment
 
