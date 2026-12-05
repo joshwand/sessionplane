@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setWorkspaceTrustReader } from "../src/copilot-inference.js";
 import { readFileSync } from "node:fs";
 import { PROVIDER_PRESETS } from "@sessionplane/protocol";
 
@@ -388,8 +389,10 @@ describe("resolveProfilePreferences", () => {
 
 describe("resolveProfileDefinitions slotModels", () => {
   const COPILOT = "github-copilot";
+  beforeEach(() => setWorkspaceTrustReader(() => true));
+  afterEach(() => setWorkspaceTrustReader(() => false));
   const resolve = (providerProfiles: Record<string, unknown>) =>
-    resolveProfileDefinitions(config({ providerProfiles }));
+    resolveProfileDefinitions(config({ providerProfiles, "copilotInference.enabled": true }));
 
   it("merges a Copilot slotModels override over the preset", () => {
     const { profiles, warnings } = resolve({

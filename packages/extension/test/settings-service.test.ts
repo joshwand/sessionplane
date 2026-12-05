@@ -1,3 +1,4 @@
+import { setWorkspaceTrustReader } from '../src/copilot-inference.js';
 import { describe, expect, it } from 'vitest';
 import type { SettingsScope } from '@sessionplane/session-view';
 import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
@@ -283,6 +284,8 @@ describe('settings defaults and advanced fields', () => {
   it('reports transport and saves, validates and resets slotModels on the Copilot profile only', async () => {
     const COPILOT = 'github-copilot';
     const { service, layers } = scoped();
+    setWorkspaceTrustReader(() => true);
+    layers.user!['copilotInference.enabled'] = true;
     let loaded = await baseline(service, workspace);
     const copilot = () => loaded.snapshot.profiles.find(p => p.id === COPILOT);
     const save = (profileId: string, fields: unknown, resetFields?: string[]) => service.handle({ type: 'saveProfile', requestId: 'r', scope: workspace, profileId, fields, ...(resetFields ? { resetFields } : {}), baseline: loaded.baseline } as never);
