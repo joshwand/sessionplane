@@ -1,8 +1,10 @@
 # Copilot inference for Claude sessions
 
 Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the daemon
-side of the transport (TASK-159.6) are built on `feature/task-159-copilot-inference`; a live
-Claude session has completed a turn through it; the extension side (TASK-159.4) is not built (section 2, "Implementation"); nothing is on main. Parent task
+side of the transport (TASK-159.6) are built on `feature/task-159-copilot-inference`, and the extension side (TASK-159.4: preset,
+settings, risk notice, sign-in, slot-model settings, user documentation) is built on its subtask
+branch and not yet merged into that feature branch. A live Claude session has completed a turn
+with tool use through the whole path. Nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
 TASK-159.2's probe results are folded in.
 
@@ -237,8 +239,23 @@ A live turn with tool use completed through the built daemon. That turn also pro
 33 `count_tokens` requests next to 3 `messages` requests; the proxy now answers
 count_tokens locally (see count_tokens below, TASK-159.7).
 
-Remaining for TASK-159.4: the shipped preset, the settings UI, and saving `transport`
-and `slotModels` in the extension's profile persistence.
+### Implementation (TASK-159.4, extension)
+
+`COPILOT_INFERENCE_PRESET` (protocol package) is in `PROVIDER_PRESETS`; its catalog holds only
+Haiku 4.5 until TASK-159.5 supplies the live catalog. `activePresets` in the extension offers
+it only when `sessionplane.copilotInference.enabled` is on and the workspace is trusted;
+otherwise a selection of its id reports a missing profile. `extension/src/copilot-inference.ts`
+holds `CopilotInferenceService`: before create, resume and profile switch it checks the gates,
+shows the risk notice (version `RISK_NOTICE_VERSION` in `globalState`), obtains the GitHub
+session or asks the daemon to run gh, pushes it with `copilotInference.setCredential`, waits
+out a `checking` status and maps the daemon state to a repair message. Resume never prompts:
+it needs a prior acceptance and a silent session. The token is pushed again silently on
+`onDidChangeSessions`, daemon connect, `credentialNeeded` and a setting change, but only
+after the notice is accepted. Deviations: the daemon flag is applied at daemon spawn, so
+turning the setting on needs "SessionPlane: Restart Daemon" (the repair message says so);
+the sign-in command is an addition. Slot models (`opus`, `sonnet`, `haiku`, `smallFast`)
+are saved as a preset override and edited in the settings screen. Per-account pinning and
+disabled-model display remain as listed in sections 8 and 9.
 
 ### Endpoint discovery and caching
 
@@ -582,21 +599,25 @@ says otherwise.
 | Claude Code's built-in default model IDs are refused by CAPI | [V] |
 | 400 bodies come in Anthropic, CAPI and plain-text shapes | [V] |
 | 30-minute discovery TTL; 401/403 invalidation | [R] |
-| 403 and 429 bodies; status codes for a non-Copilot account | [A] none observed |
-| Streaming combined with tools or thinking | [A] each tested alone |
-| Sonnet, Opus and Fable calls; business and enterprise plans | [A] untested |
+| 403 and 429 bodies; status codes for a non-Copilot account | [A] not reachable with the one test account; 401 bodies seen: `{"message":"Bad credentials"}` on discovery, plain text `unauthorized: token authentication failed` on `/v1/messages` and `/models` |
+| Streaming combined with tools and thinking in one turn | [V] Haiku 4.5 and 5.5 (TASK-159.4 live test) |
+| Claude Code's thinking style per model | [V] Haiku 4.5 `enabled` + `budget_tokens`; Haiku 5.5, Sonnet 5, Sonnet 5.5 `adaptive` + `output_config.effort`; no 400s. Claude Code 2.1.337 |
+| Sonnet 5 and 5.5 calls | [V] 200 |
+| Opus and Fable calls; business and enterprise plans | [A] untested (disabled on the probed plan) |
 | GitHub tokens from both sources have no timed expiry | [A] |
 
 ## 8. Open questions
 
-To settle during implementation (TASK-159.4 live test or the subtask that meets them):
+Answered by the TASK-159.4 live test (individual plan; models enabled there: Haiku 4.5 and 5.5, Sonnet 5 and 5.5):
 
-1. What do CAPI's 403 and 429 bodies look like for a non-Copilot account and for
-   exhausted credits?
-2. Does streaming work combined with tool use and with thinking in one turn?
-3. Does Claude Code pick the thinking style (`budget_tokens` or adaptive) that each
-   Copilot model accepts?
-4. Does `/models` mark integrator-gated models, or do they only show up as a 400?
+1. CAPI's 403 and 429 bodies: still unknown. A non-Copilot account and exhausted credits
+   were not reachable, and a 429 was not induced. Still open.
+2. Streaming with tool use and thinking in one turn works (Haiku 4.5 and 5.5).
+3. Claude Code picked a style each model accepted (section 7 table); Opus untested.
+4. `/models` does not mark integrator-gated models: the gated `claude-opus-4-5` is absent
+   from the list and answers 400 `model_not_available_for_integrator` only when requested.
+   All four models listed as enabled returned 200; policy-disabled ones answer
+   `model_not_supported`. A gated model listed as enabled on another plan is not ruled out.
 
 Decided at approval:
 
