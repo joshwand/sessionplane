@@ -13,10 +13,13 @@ import {
   validateProfile,
   withCatalogOverrides,
   type ProviderProfile,
+  COPILOT_PROXY_TRANSPORT,
 } from '../src/providers.js';
 import {
   ANTHROPIC_PRESET,
   OPENROUTER_PRESET,
+  COPILOT_INFERENCE_PRESET,
+  COPILOT_INFERENCE_PRESET_ID,
   PROVIDER_PRESETS,
   presetById,
   ZAI_PRESET,
@@ -340,6 +343,7 @@ describe('shipped presets', () => {
       'anthropic',
       'openrouter',
       'zai',
+      'github-copilot',
     ]);
     for (const preset of PROVIDER_PRESETS) {
       expect(presetById(preset.id)).toBe(preset);
@@ -356,14 +360,25 @@ describe('shipped presets', () => {
     }
   });
 
-  it('gives each preset an https endpoint and a credential variable', () => {
-    for (const preset of PROVIDER_PRESETS) {
+  it('gives each preset an https endpoint and a credential variable, except the daemon-resolved Copilot one', () => {
+    for (const preset of PROVIDER_PRESETS.filter((item) => item.transport === undefined)) {
       expect(preset.baseUrl).toMatch(/^https:\/\//);
       expect(preset.credentialEnvVar).toMatch(/^[A-Z][A-Z0-9_]*$/);
       for (const harness of preset.harnesses) {
         expect(baseUrlFor(preset, harness)).toMatch(/^https:\/\//);
       }
     }
+  });
+
+  it('ships the Copilot preset labelled unofficial, Claude-only, with no endpoint or credential of its own', () => {
+    const preset = presetById(COPILOT_INFERENCE_PRESET_ID);
+    expect(preset).toBe(COPILOT_INFERENCE_PRESET);
+    expect(preset?.displayName).toContain('(unofficial)');
+    expect(preset?.harnesses).toEqual(['claude']);
+    expect(preset?.transport).toBe(COPILOT_PROXY_TRANSPORT);
+    expect(preset?.baseUrl).toBe('');
+    expect(preset?.credentialEnvVar).toBeUndefined();
+    expect(validateProfile(COPILOT_INFERENCE_PRESET)).toEqual([]);
   });
 
   it('serves the Anthropic wire format to Claude and the OpenAI one to Codex', () => {
