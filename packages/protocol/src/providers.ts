@@ -123,6 +123,32 @@ export interface ProviderProfile {
    * an endpoint that did not ask for it.
    */
   modelDiscovery?: ModelDiscoveryConfig;
+  /**
+   * How the daemon reaches the endpoint. Absent means `baseUrl` is used as
+   * written. `copilot-proxy` has the daemon resolve the endpoint and a
+   * per-session credential at launch from its own loopback Copilot proxy, so
+   * `baseUrl` and any stored secret are not used. Serves the Claude harness only.
+   */
+  transport?: ProfileTransport;
+  /**
+   * Provider-specific model ids for the Claude Code model slots, used by the
+   * `copilot-proxy` transport. A slot left unset takes the first enabled
+   * catalog model of its family.
+   */
+  slotModels?: ProfileSlotModels;
+}
+
+/** The profile transports the daemon knows. */
+export const COPILOT_PROXY_TRANSPORT = 'copilot-proxy';
+export type ProfileTransport = typeof COPILOT_PROXY_TRANSPORT;
+
+/** Claude Code model slots, each mapped to an environment variable by the daemon. */
+export interface ProfileSlotModels {
+  opus?: string;
+  sonnet?: string;
+  haiku?: string;
+  /** Background requests such as titles and summaries. */
+  smallFast?: string;
 }
 
 /**
@@ -271,7 +297,16 @@ export function translateLiveModel(
 export function validateProfile(profile: ProviderProfile): string[] {
   const problems: string[] = [];
   if (profile.id.trim() === '') problems.push('Profile id is empty.');
-  if (profile.baseUrl.trim() === '') problems.push(`Profile '${profile.id}' has no base URL.`);
+  if (profile.transport !== undefined && profile.transport !== COPILOT_PROXY_TRANSPORT) {
+    problems.push(`Profile '${profile.id}' has an unknown transport '${String(profile.transport)}'.`);
+  }
+  if (profile.transport === COPILOT_PROXY_TRANSPORT) {
+    if (profile.harnesses.some((harness) => harness !== 'claude')) {
+      problems.push(`Profile '${profile.id}' uses the ${COPILOT_PROXY_TRANSPORT} transport, which serves only the claude harness.`);
+    }
+  } else if (profile.baseUrl.trim() === '') {
+    problems.push(`Profile '${profile.id}' has no base URL.`);
+  }
   if (profile.harnesses.length === 0) {
     problems.push(`Profile '${profile.id}' names no harness.`);
   }

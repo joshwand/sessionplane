@@ -37,6 +37,11 @@ export interface EventMap {
   'permission.request': { request: PermissionRequestPayload };
   'permission.resolved': { sessionId: string; requestId: string };
   'daemon.status': { status: DaemonStatus };
+  /**
+   * The daemon wants a fresh GitHub token for Copilot inference (an upstream
+   * 401 with the `vscode` source). Clients answer with copilotInference.setCredential.
+   */
+  'copilotInference.credentialNeeded': Record<string, never>;
 }
 
 export type EventName = keyof EventMap;
