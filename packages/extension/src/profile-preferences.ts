@@ -15,6 +15,7 @@ import {
   type ProviderProfile,
 } from "@sessionplane/protocol";
 
+import { copilotPresetVisible } from "./copilot-inference.js";
 import { parsePlainEnvironmentMap } from "./environment-settings.js";
 
 import {
@@ -306,6 +307,16 @@ interface ResolvedProfileDefinitions {
   overridePrimaryModel: Set<string>;
 }
 
+/**
+ * The shipped presets offered right now. The Copilot preset appears only when
+ * the machine setting is on and the workspace is trusted.
+ */
+export function activePresets(config: ConfigurationReader): ProviderProfile[] {
+  return PROVIDER_PRESETS.filter(
+    (preset) => preset.transport === undefined || copilotPresetVisible(config),
+  );
+}
+
 function resolveProfiles(
   config: ConfigurationReader,
   warnings: string[],
@@ -318,7 +329,7 @@ function resolveProfiles(
       `sessionplane.${PROFILE_DEFINITIONS_KEY} must be an object; ignoring it.`,
     );
     return {
-      profiles: [...PROVIDER_PRESETS],
+      profiles: activePresets(config),
       overridePrimaryModel: new Set(),
     };
   }
@@ -327,7 +338,7 @@ function resolveProfiles(
     PROVIDER_PRESETS.map((profile) => [profile.id, profile]),
   );
   const resolved: ProviderProfile[] = [];
-  for (const preset of PROVIDER_PRESETS) {
+  for (const preset of activePresets(config)) {
     const override = definitions[preset.id];
     if (override === undefined) {
       resolved.push(preset);
