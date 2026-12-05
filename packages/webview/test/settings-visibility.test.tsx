@@ -80,3 +80,35 @@ describe('Settings profile visibility', () => {
     expect(screen.queryByLabelText('Enabled on this machine')).toBeNull();
   });
 });
+
+describe('Settings Copilot slot models', () => {
+  const COPILOT = 'github-copilot';
+  const copilotSnapshot = (): SettingsSnapshot => {
+    const snapshot = fixture(true);
+    snapshot.profiles[0] = { ...snapshot.profiles[0]!, id: COPILOT, transport: 'copilot-proxy', fields: { ...snapshot.profiles[0]!.fields, slotModels: { opus: 'claude-opus-4' } } };
+    return snapshot;
+  };
+  it('shows slot inputs and hides endpoint and credential controls for the Copilot profile', () => {
+    mount(copilotSnapshot());
+    expect((screen.getByLabelText('Opus default model') as HTMLInputElement).value).toBe('claude-opus-4');
+    for (const label of ['Sonnet default model', 'Haiku default model', 'Background (small fast) model']) expect(screen.getByLabelText(label)).toBeTruthy();
+    expect(screen.getByText(/Leave blank to use the first enabled Copilot model of that family/)).toBeTruthy();
+    expect(screen.queryByLabelText('Endpoint')).toBeNull();
+    expect(screen.queryByLabelText('API key')).toBeNull();
+    expect(screen.queryByLabelText(/Credential environment variable/)).toBeNull();
+  });
+  it('saves edited slot models through saveProfile', () => {
+    mount(copilotSnapshot());
+    fireEvent.click(screen.getByRole('button', { name: 'Override here' }));
+    fireEvent.change(screen.getByLabelText('Haiku default model'), { target: { value: 'gpt-mini' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const save = posted.find(message => message.type === 'saveProfile');
+    expect(save).toMatchObject({ profileId: COPILOT, fields: { slotModels: { opus: 'claude-opus-4', haiku: 'gpt-mini' } } });
+  });
+  it('hides slot inputs and keeps connection controls for other profiles', () => {
+    mount(fixture(true));
+    expect(screen.queryByLabelText('Opus default model')).toBeNull();
+    expect(screen.getByLabelText('Endpoint')).toBeTruthy();
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+  });
+});

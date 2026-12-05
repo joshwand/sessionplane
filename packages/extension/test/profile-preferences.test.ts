@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { PROVIDER_PRESETS } from "@sessionplane/protocol";
 
 import type { ConfigurationReader } from "../src/preferences.js";
 import {
@@ -382,6 +383,40 @@ describe("resolveProfilePreferences", () => {
     expect(result.warnings.join("\n")).toContain(
       "'gateway' was ignored: its definition is incomplete or invalid",
     );
+  });
+});
+
+describe("resolveProfileDefinitions slotModels", () => {
+  const COPILOT = "github-copilot";
+  const resolve = (providerProfiles: Record<string, unknown>) =>
+    resolveProfileDefinitions(config({ providerProfiles }));
+
+  it("merges a Copilot slotModels override over the preset", () => {
+    const { profiles, warnings } = resolve({
+      [COPILOT]: { slotModels: { opus: " claude-opus-4 ", haiku: "gpt-mini" } },
+    });
+    const copilot = profiles.find((profile) => profile.id === COPILOT);
+    expect(warnings).toEqual([]);
+    expect(copilot?.slotModels).toMatchObject({ opus: "claude-opus-4", haiku: "gpt-mini" });
+  });
+
+  it.each([
+    ["a non-object", "opus"],
+    ["a non-string slot", { opus: 3 }],
+    ["a blank slot", { opus: "  " }],
+    ["an unknown slot", { turbo: "x" }],
+  ])("ignores a Copilot override with %s", (_label, slotModels) => {
+    const { profiles, warnings } = resolve({ [COPILOT]: { slotModels } });
+    const copilot = profiles.find((profile) => profile.id === COPILOT);
+    expect(warnings.join("\n")).toContain(`Provider profile '${COPILOT}' was ignored`);
+    expect(copilot?.slotModels).toEqual(
+      PROVIDER_PRESETS.find((preset) => preset.id === COPILOT)?.slotModels,
+    );
+  });
+
+  it("rejects slotModels on a preset that is not a Copilot proxy", () => {
+    const { warnings } = resolve({ openrouter: { slotModels: { opus: "x" } } });
+    expect(warnings.join("\n")).toContain("Provider profile 'openrouter' was ignored");
   });
 });
 
