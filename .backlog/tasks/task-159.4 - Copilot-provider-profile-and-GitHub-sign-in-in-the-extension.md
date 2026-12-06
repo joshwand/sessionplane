@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@factory'
 created_date: '2026-12-01T20:35:27Z'
-updated_date: '2026-12-06T08:30:49Z'
+updated_date: '2026-12-06T08:36:27Z'
 labels:
   - copilot
   - extension
@@ -188,6 +188,8 @@ Run page: http://127.0.0.1:4747/p/vsagent/t/TASK-159.4?run=21
 | 4 | In VS Code Settings, change "Copilot Inference: Token Source" to gh. Open a terminal and run "which gh; gh auth status" and note the output. Then choose "GitHub Copilot (unofficial)" in the new-session provider picker again. Expand the notification and quote it. Pass if the message matches the terminal result (gh not installed: tells you to install gh or switch the token source to vscode; gh installed but logged out: tells you to run gh auth login) and no chat turn starts. | pass | The terminal shows 'bash: gh: command not found' (014-terminal-gh.png). With Token Source set to gh, the notification reads: 'SessionPlane: The gh CLI was not found. Install it from https://cli.github.com and run "gh auth login", or set sessionplane.copilotInference.tokenSource to "vscode". The session was not started.' No chat turn started. | ![018-gh-notif-expanded.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-28-18-035Z-29710/018-gh-notif-expanded.png) |
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Repair-message fixes, not merged: fix/task-159.4-repair-a (9605312 daemon returns the gh failure code as RPC error data; 3cea0f3 extension maps cancelled sign-in, credential validation failure, gh-missing/timeout/failed and daemon-not-connected to their own repair messages) and fix/task-159.4-repair-b (5bce332 resume of a Copilot-bound session with the setting off or an untrusted workspace shows the disabled/untrusted repair message instead of "profile is missing"). Orchestrator reran copilot-inference.test.ts on repair-b: 37 of 37 passed. Subagent-reported: extension 814 passed, protocol 89, daemon 1495 passed with 1 failure in job-supervisor.test.ts that passed 18 of 18 when rerun alone (not diagnosed). E2B rerun on a VSIX built from repair-b: 4 of 4 passed, including the cancelled-sign-in case that failed before. Still open: copilot-claude-transport.md error-mapping text needs reconciling after merge; the resume fix has unit tests only; live Copilot turn in a real VS Code pending (to be run on the Mac).
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Live turn in a real VS Code on macOS (criterion 4), VSIX built from fix/task-159.4-repair-b, isolated VS Code user-data, extensions and HOME so the everyday daemon was untouched; token source vscode (VS Code GitHub sign-in, the source not exercised live before). User ran it and reported it worked. Orchestrator checked the artifacts: transcript d1906197-dbb9-45a4-9181-96a9a8a4428a shows model claude-haiku-4-5-20251001 with thinking, a Write of hello.txt and a Read returning "hi"; hello.txt contains "hi"; daemon.log has 3 "copilot proxy request" lines and no Copilot errors (only an unrelated codex model-list failure, as the isolated HOME has no codex login); a grep of the isolated .sessionplane and .claude folders for gho_/ghu_/ghp_ tokens found none. Not checked by the orchestrator: the "(unofficial)" chip and the sign-out repair path in this run (the user reported overall success only).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
