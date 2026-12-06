@@ -626,7 +626,7 @@ export class DaemonClient {
     let message: {
       id?: number;
       result?: unknown;
-      error?: { code: number; message: string };
+      error?: { code: number; message: string; data?: unknown };
       method?: string;
       params?: unknown;
     };
@@ -641,7 +641,7 @@ export class DaemonClient {
       this.pending.delete(message.id);
       clearTimeout(waiter.timer);
       if (message.error !== undefined) {
-        waiter.reject(new DaemonRpcError(message.error.code, message.error.message));
+        waiter.reject(new DaemonRpcError(message.error.code, message.error.message, message.error.data));
       } else {
         waiter.resolve(message.result);
       }
@@ -702,6 +702,7 @@ export class DaemonRpcError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message);
   }

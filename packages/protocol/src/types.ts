@@ -912,6 +912,14 @@ export type CopilotInferenceTokenSource = 'vscode' | 'gh';
  */
 export type CopilotInferenceState = 'disabled' | 'checking' | 'signed-out' | 'no-copilot' | 'unavailable' | 'available';
 
+/** Why the daemon could not read a token from the gh CLI. */
+export type CopilotGhFailureCode = 'gh-missing' | 'gh-not-logged-in' | 'gh-timeout' | 'gh-failed';
+
+/** `data` of the AuthRequired error from copilotInference.setCredential when the gh read failed. */
+export interface CopilotCredentialErrorData {
+  ghFailure: CopilotGhFailureCode;
+}
+
 /** Copilot inference status. Never carries a token. */
 export interface CopilotInferenceStatus {
   state: CopilotInferenceState;
