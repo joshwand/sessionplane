@@ -313,7 +313,7 @@ describe('copilotInference.setCredential over the WebSocket', () => {
       socket.once('error', reject);
     });
     let nextId = 1;
-    const pending = new Map<number, (v: { result?: unknown; error?: { code: number; message: string } }) => void>();
+    const pending = new Map<number, (v: { result?: unknown; error?: { code: number; message: string; data?: unknown } }) => void>();
     const notifications: Array<{ method: string; params: any }> = [];
     socket.on('message', (data) => {
       const m = JSON.parse(String(data));
@@ -323,8 +323,8 @@ describe('copilotInference.setCredential over the WebSocket', () => {
     const call = async (method: string, params: unknown = {}): Promise<any> => {
       const id = nextId++;
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-      const r = await new Promise<{ result?: unknown; error?: { code: number; message: string } }>((resolve) => pending.set(id, resolve));
-      if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
+      const r = await new Promise<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }>((resolve) => pending.set(id, resolve));
+      if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code, data: r.error.data });
       return r.result;
     };
     return { server, call, notifications, socket, logPath: join(root, '.sessionplane', 'daemon.log') };
@@ -379,6 +379,24 @@ describe('copilotInference.setCredential over the WebSocket', () => {
       code: RpcErrorCodes.AuthRequired,
       message: expect.stringContaining('could not read the gh token'),
     });
+  });
+
+  it('passes the gh failure code back as error data', async () => {
+    const cases: Array<[Error, string]> = [
+      [Object.assign(new Error('boom'), { code: 'ENOENT' }), 'gh-missing'],
+      [Object.assign(new Error('timed out'), { code: 'ETIMEDOUT', killed: true }), 'gh-timeout'],
+      [Object.assign(new Error('not logged in'), { code: 1, stderr: 'You are not logged into any GitHub hosts' }), 'gh-not-logged-in'],
+    ];
+    for (const [failure, ghFailure] of cases) {
+      const exec: ExecFileFn = async () => {
+        throw failure;
+      };
+      const { call } = await start(true, { copilotInferenceOptions: { exec, clientOptions: { fetchFn: fetchReturning(200) } } });
+      await expect(call('copilotInference.setCredential', { source: 'gh' })).rejects.toMatchObject({
+        code: RpcErrorCodes.AuthRequired,
+        data: { ghFailure },
+      });
+    }
   });
 
   it('reads the gh token itself for the gh source and keeps it out of responses', async () => {

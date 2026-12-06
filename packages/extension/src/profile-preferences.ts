@@ -15,6 +15,7 @@ import {
   type ProviderProfile,
 } from "@sessionplane/protocol";
 
+import { copilotPresetVisible } from "./copilot-inference.js";
 import { parsePlainEnvironmentMap } from "./environment-settings.js";
 
 import {
@@ -188,6 +189,12 @@ function applyPresetOverride(
       ? undefined
       : modelDiscoveryConfig(value.modelDiscovery);
   if (value.modelDiscovery !== undefined && discovery === undefined) return undefined;
+  let slotModels: NonNullable<ProviderProfile["slotModels"]> | undefined;
+  if (value.slotModels !== undefined) {
+    if (preset.transport !== "copilot-proxy") return undefined;
+    slotModels = slotModelOverrides(value.slotModels);
+    if (slotModels === undefined) return undefined;
+  }
   profile = {
     ...profile,
     ...(nonemptyString(value.displayName) !== undefined
@@ -215,8 +222,29 @@ function applyPresetOverride(
       ? { subagentModel: nonemptyString(value.subagentModel)! }
       : {}),
     ...(discovery !== undefined ? { modelDiscovery: discovery } : {}),
+    ...(slotModels !== undefined && Object.keys(slotModels).length > 0
+      ? { slotModels: { ...profile.slotModels, ...slotModels } }
+      : {}),
   };
   return profile;
+}
+
+const SLOT_MODEL_KEYS = ["opus", "sonnet", "haiku", "smallFast"] as const;
+
+/** Per-slot default model overrides; unknown keys or non-string values make the whole shape invalid. */
+function slotModelOverrides(
+  value: unknown,
+): NonNullable<ProviderProfile["slotModels"]> | undefined {
+  if (!isRecord(value)) return undefined;
+  const result: NonNullable<ProviderProfile["slotModels"]> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!(SLOT_MODEL_KEYS as readonly string[]).includes(key)) return undefined;
+    if (typeof raw !== "string") return undefined;
+    const trimmed = nonemptyString(raw);
+    if (trimmed === undefined) return undefined;
+    result[key as (typeof SLOT_MODEL_KEYS)[number]] = trimmed;
+  }
+  return result;
 }
 
 function customProfile(
@@ -306,6 +334,16 @@ interface ResolvedProfileDefinitions {
   overridePrimaryModel: Set<string>;
 }
 
+/**
+ * The shipped presets offered right now. The Copilot preset appears only when
+ * the machine setting is on and the workspace is trusted.
+ */
+export function activePresets(config: ConfigurationReader): ProviderProfile[] {
+  return PROVIDER_PRESETS.filter(
+    (preset) => preset.transport === undefined || copilotPresetVisible(config),
+  );
+}
+
 function resolveProfiles(
   config: ConfigurationReader,
   warnings: string[],
@@ -318,7 +356,7 @@ function resolveProfiles(
       `sessionplane.${PROFILE_DEFINITIONS_KEY} must be an object; ignoring it.`,
     );
     return {
-      profiles: [...PROVIDER_PRESETS],
+      profiles: activePresets(config),
       overridePrimaryModel: new Set(),
     };
   }
@@ -327,7 +365,7 @@ function resolveProfiles(
     PROVIDER_PRESETS.map((profile) => [profile.id, profile]),
   );
   const resolved: ProviderProfile[] = [];
-  for (const preset of PROVIDER_PRESETS) {
+  for (const preset of activePresets(config)) {
     const override = definitions[preset.id];
     if (override === undefined) {
       resolved.push(preset);

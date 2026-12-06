@@ -58,13 +58,44 @@ both token sources:
 - `{api}/models` lists Claude models with `supported_endpoints` including
   `/v1/messages` and a policy state. Haiku 4.5/5.5 and Sonnet 5/5.5 were enabled;
   Opus and Fable models were disabled (cause unconfirmed: per-model policy or plan).
-- Not yet tested through CAPI: streaming, tool use, thinking, prompt caching,
-  dashed model IDs, unfiltered beta headers.
-- Pricing: `copilot_usage` priced haiku-4.5 input at 1e11 nano-AIU per million
-  tokens (100 units), and the Copilot SDK's `listModels()` gives the same model
-  input 100, output 500, cache write 125, cache read 10 per million, in the unit
-  `vscode.lm` labels AICs (it lists haiku-5.5 at 10 input, 50 output). The dollar
-  value of an AIC is not yet confirmed from a primary source.
+- Pricing: see "Probe results: Messages features and pricing units" below.
+
+## Probe results: Messages features and pricing units
+
+Direct CAPI probe with an honest SessionPlane user agent (individual plan, Haiku 4.5
+and 5.5). Script and raw results: `spikes/copilot-capi/` (`probe.mjs`, `FINDINGS.md`).
+
+| Feature | Result |
+| --- | --- |
+| Streaming SSE | Works. Standard Anthropic events plus a trailing literal `data: [DONE]` line. Final `message_delta` carries `usage` and `copilot_usage`. |
+| Tool use and tool_result round trip | Works. |
+| Extended thinking | `thinking.type: enabled` with `budget_tokens` works on Haiku 4.5 and is rejected (400) on Haiku 5.5, which requires `thinking.type: adaptive` plus `output_config.effort`. `/models` capabilities show which style each model takes. |
+| Prompt caching | Works. `cache_creation_input_tokens` on the first call, `cache_read_input_tokens` on the second, billed separately in `copilot_usage`. |
+| Image input | Works (base64 PNG). |
+| Model IDs | Dashed (`claude-haiku-4-5`, `claude-haiku-5-5`, dated `claude-haiku-4-5-20251001`) and dotted IDs are all accepted. Responses report the dashed form. |
+| `anthropic-beta` | Every beta tested was accepted, including the 16 Claude Code sends and a made-up name; unknown betas are ignored. Betas do gate body fields: `context_management` without its beta is a 400. Filtering to an allowlist is therefore a policy choice, not a compatibility need on this plan. |
+| `/v1/messages/count_tokens` | Works (200). Only VS Code's proxy returns 501. |
+
+Request-shape checks: `system` as a string or a block array both work. `X-GitHub-Api-Version`
+is required (omitting it gives a plain-text 400 `invalid apiVersion`); `OpenAI-Intent` and
+`X-Interaction-Type` are optional. Claude Code's small-fast default is `claude-haiku-4-5`,
+which CAPI accepts. Its other embedded IDs (for example `claude-sonnet-4-5`, `claude-opus-4-5`,
+`claude-sonnet-4-6`, `claude-opus-5`) return HTTP 400 with JSON `error.code` of
+`model_not_supported`, `model_not_available_for_integrator` or `model_deprecated`, so the
+proxy must map IDs to the `/models` catalog. No 403 or 429 was observed.
+
+Pricing units: `total_nano_aiu` is the sum of `token_count * cost_per_batch / batch_size`
+over `token_details`. 1 AIU (1e9 nano-AIU) is one GitHub AI Credit, worth $0.01
+(https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing).
+Premium request units were replaced by credits on 2026-06-01. Published rates match the
+API: Haiku 4.5 input 100, cached input 10, output 500 credits per million tokens;
+Haiku 5.5 10, 1 and 50. Cache write is 1.25 times input (inferred from `copilot_usage`).
+The `x-quota-snapshot-premium_interactions` header is in credits (entitlement 1500 on this
+plan; remaining count fell by about the billed amount; inferred from a small sample).
+
+Not verified: Sonnet, Opus and Fable calls, combined streaming with tools or thinking,
+rate limits, quota exhaustion behaviour, long-context pricing, business or enterprise
+plans.
 
 ## Terms status
 

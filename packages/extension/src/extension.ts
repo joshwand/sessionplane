@@ -1,4 +1,16 @@
 import { codexStatusNotifier, type CodexStatus } from './codex-status.js';
+import {
+  CopilotInferenceService,
+  CopilotDaemonNotConnectedError,
+  CopilotRepairError,
+  GITHUB_AUTH_PROVIDER_ID,
+  GITHUB_AUTH_SCOPES,
+  COPILOT_ENABLED_KEY,
+  COPILOT_TOKEN_SOURCE_KEY,
+  copilotDaemonEnv,
+  missingCopilotProfileRepair,
+  setWorkspaceTrustReader,
+} from './copilot-inference.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -559,8 +571,60 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     }
   };
 
+  setWorkspaceTrustReader(() => vscode.workspace.isTrusted);
+  const copilotInference = new CopilotInferenceService({
+    config: () => vscode.workspace.getConfiguration(CONFIG_SECTION),
+    isTrusted: () => vscode.workspace.isTrusted,
+    getSession: async (createIfNone) => {
+      const session = await vscode.authentication.getSession(
+        GITHUB_AUTH_PROVIDER_ID,
+        GITHUB_AUTH_SCOPES,
+        createIfNone ? { createIfNone: true } : { silent: true },
+      );
+      return session === undefined ? undefined : { accessToken: session.accessToken, account: { label: session.account.label } };
+    },
+    globalState: context.globalState,
+    confirmRisk: async (message, acceptLabel) =>
+      (await vscode.window.showWarningMessage(message, { modal: true }, acceptLabel)) === acceptLabel,
+    setCredential: async (params) => {
+      if (client === undefined || !client.connected) throw new CopilotDaemonNotConnectedError();
+      return (await client.call('copilotInference.setCredential', params)).status;
+    },
+    getStatus: async () => {
+      if (client === undefined || !client.connected) return undefined;
+      return (await client.call('daemon.status', {})).copilotInference;
+    },
+    log: (m) => output.appendLine(m),
+  });
+  // Resolves a Copilot repair failure to its message; any other error is rethrown unchanged.
+  const copilotRepairText = (error: unknown): string | undefined =>
+    error instanceof CopilotRepairError ? error.message : undefined;
+  context.subscriptions.push(
+    vscode.authentication.onDidChangeSessions((event) => {
+      if (event.provider.id === GITHUB_AUTH_PROVIDER_ID) void copilotInference.syncSilently();
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (
+        event.affectsConfiguration(`${CONFIG_SECTION}.${COPILOT_ENABLED_KEY}`) ||
+        event.affectsConfiguration(`${CONFIG_SECTION}.${COPILOT_TOKEN_SOURCE_KEY}`)
+      ) {
+        void copilotInference.settingsChanged();
+      }
+    }),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => void copilotInference.syncSilently()),
+    vscode.commands.registerCommand('sessionplane.copilotInference.signIn', async () => {
+      const problem = await copilotInference.signIn();
+      if (problem === undefined) {
+        void vscode.window.showInformationMessage('SessionPlane: GitHub Copilot (unofficial) is signed in and available.');
+      } else {
+        void vscode.window.showWarningMessage(`SessionPlane: ${problem}`);
+      }
+    }),
+  );
+
   client = new DaemonClient({
     daemonScriptPath,
+    spawnEnv: () => copilotDaemonEnv(vscode.workspace.getConfiguration(CONFIG_SECTION)),
     log: (m) => output.appendLine(m),
     onConnectStalled: (error) => {
       sessionsView.setMessage('Could not start daemon — retrying; see SessionPlane output');
@@ -579,6 +643,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       output.appendLine(`daemon: ${state}`);
       if (state === 'connected') {
         void refresh();
+        void copilotInference.syncSilently();
         panels?.resubscribeAll();
       } else if (state === 'disconnected') {
         sessionsView.setMessage('Reconnecting to daemon…');
@@ -603,6 +668,8 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         // mid-turn would otherwise leave a stale id behind until the next
         // reconnect refresh.
         void sessionState.dropArchived(sessionId);
+      } else if (method === 'copilotInference.credentialNeeded') {
+        void copilotInference.syncSilently();
       } else if (method === 'daemon.status') {
         applyDaemonStatus((params as { status: { authRequired?: boolean; codex?: CodexStatus } }).status);
       } else if (method === 'chat.append' || method === 'chat.replace') {
@@ -703,10 +770,13 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // create-time behavior; only an entirely absent profile blocks resume.
       const profile = profiles.find((candidate) => candidate.id === profileId);
       if (profile === undefined) {
+        const repair = missingCopilotProfileRepair(profileId, configuration);
+        if (repair !== undefined) throw new CopilotRepairError(repair);
         throw new Error(
           `Session uses provider profile '${profileId}', but that profile is missing. Restore its configuration before resuming.`,
         );
       }
+      await copilotInference.prepareLaunch(profile, false);
       const credential = await resolveProfileCredential(context.secrets, profile);
       const launch = await resolveLaunchEnvironment(configuration, profile);
       return {
@@ -759,6 +829,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         // (sessions.create does not populate profileFallbacks either; see
         // TASK-31), so a manual switch installs only the chosen profile —
         // no chain — until that lands.
+        await copilotInference.prepareLaunch(profile, true);
         const launch = await resolveLaunchEnvironment(configuration, profile);
         const credential = await resolveProfileCredential(context.secrets, profile);
         return {
@@ -868,6 +939,14 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       }
       const selectedProfile = resolvedPick.profile;
       const selectedModel = resolvedPick.model;
+      try {
+        await copilotInference.prepareLaunch(selectedProfile, true);
+      } catch (error) {
+        const repair = copilotRepairText(error);
+        if (repair === undefined) throw error;
+        void vscode.window.showWarningMessage(`SessionPlane: ${repair} The session was not started.`);
+        return;
+      }
       const launch = await resolveLaunchEnvironment(configuration, selectedProfile);
       if (launch.env !== undefined) params.env = launch.env;
       if (selectedProfile !== undefined) {

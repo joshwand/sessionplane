@@ -2,7 +2,7 @@
   "name": "sessionplane",
   "displayName": "SessionPlane for Visual Studio Code",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "joshwand",
   "license": "MIT",
   "repository": {
@@ -80,6 +80,10 @@
       {
         "command": "sessionplane.restartDaemon",
         "title": "SessionPlane: Restart Daemon"
+      },
+      {
+        "command": "sessionplane.copilotInference.signIn",
+        "title": "SessionPlane: Sign In to GitHub for Copilot (unofficial)"
       },
       {
         "command": "sessionplane.recentActivity",
@@ -399,6 +403,23 @@
     "configuration": {
       "title": "SessionPlane",
       "properties": {
+        "sessionplane.copilotInference.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Offer the **GitHub Copilot (unofficial)** provider for Claude sessions. Inference then runs on your GitHub Copilot plan through an endpoint GitHub has not documented for third-party tools: GitHub has not approved this use and could change it or restrict accounts that use it, requests count against your Copilot credits, and use is at your own risk. Applies to trusted workspaces only. Restart the SessionPlane daemon after changing this setting."
+        },
+        "sessionplane.copilotInference.tokenSource": {
+          "type": "string",
+          "enum": ["vscode", "gh"],
+          "enumDescriptions": [
+            "Use VS Code's GitHub sign-in (read:user and user:email scopes). VS Code asks for your consent.",
+            "Run `gh auth token` and use the GitHub CLI's token. That token usually carries broader scopes (such as repo and workflow) than this feature needs."
+          ],
+          "default": "vscode",
+          "scope": "machine",
+          "markdownDescription": "Where the GitHub token for Copilot inference comes from. The two sources can be different GitHub accounts and there is no automatic fallback between them. The token is held in the daemon's memory only."
+        },
         "sessionplane.remoteImageHosts": {
           "type": "array",
           "items": {

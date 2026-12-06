@@ -1,3 +1,4 @@
+import { setWorkspaceTrustReader } from '../src/copilot-inference.js';
 import { describe, expect, it } from 'vitest';
 import type { SettingsScope } from '@sessionplane/session-view';
 import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
@@ -279,6 +280,25 @@ describe('settings defaults and advanced fields', () => {
     expect(loaded.snapshot.defaults?.claude.fallbackProfiles).toMatchObject({ value: [], error: expect.any(String) });
     expect(loaded.snapshot.defaults?.codex.defaultModel.value).toBe('');
     expect(loaded.snapshot.defaults?.permissionMode.effectiveValue).toBe('default');
+  });
+  it('reports transport and saves, validates and resets slotModels on the Copilot profile only', async () => {
+    const COPILOT = 'github-copilot';
+    const { service, layers } = scoped();
+    setWorkspaceTrustReader(() => true);
+    layers.user!['copilotInference.enabled'] = true;
+    let loaded = await baseline(service, workspace);
+    const copilot = () => loaded.snapshot.profiles.find(p => p.id === COPILOT);
+    const save = (profileId: string, fields: unknown, resetFields?: string[]) => service.handle({ type: 'saveProfile', requestId: 'r', scope: workspace, profileId, fields, ...(resetFields ? { resetFields } : {}), baseline: loaded.baseline } as never);
+    expect(copilot()?.transport).toBe('copilot-proxy');
+    expect(loaded.snapshot.profiles.find(p => p.id === 'openrouter')?.transport).toBeUndefined();
+    expect(await save(COPILOT, { slotModels: { opus: ' claude-opus-4 ', sonnet: '' } })).toMatchObject({ ok: true });
+    expect((layers.workspace!.providerProfiles as Record<string, unknown>)[COPILOT]).toEqual({ slotModels: { opus: 'claude-opus-4' } });
+    loaded = await baseline(service, workspace);
+    expect(copilot()?.fields.slotModels).toMatchObject({ opus: 'claude-opus-4' });
+    for (const slotModels of ['opus', { opus: 1 }, { turbo: 'x' }]) expect(await save(COPILOT, { slotModels })).toMatchObject({ ok: false, code: 'validation' });
+    expect(await save('openrouter', { slotModels: { opus: 'x' } })).toMatchObject({ ok: false, code: 'validation' });
+    expect(await save(COPILOT, {}, ['slotModels'])).toMatchObject({ ok: true });
+    expect(JSON.stringify(layers.workspace!.providerProfiles ?? {})).not.toContain('claude-opus-4');
   });
   it('edits advanced fields sparsely, validates discovery, and resets a nested override to inherited endpoints', async () => {
     const { service, layers } = scoped();

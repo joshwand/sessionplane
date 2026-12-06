@@ -32,6 +32,8 @@ export interface SettingsProfile {
   source: 'local' | 'inherited';
   sourceScope?: SettingsScope;
   fields: SettingsProfileFields;
+  /** Set for the GitHub Copilot profile, which has no endpoint or credential of its own. */
+  transport?: 'copilot-proxy';
   /** Values owned by the selected scope; omitted fields inherit unchanged. */
   localFields?: SettingsProfileFields;
   credential: SettingsCredentialStatus;
@@ -59,6 +61,8 @@ export interface SettingsProfileFields {
   noAuth?: boolean;
   primaryModel?: string;
   subagentModel?: string;
+  /** Default model per Claude slot; only meaningful for `transport: 'copilot-proxy'` profiles. */
+  slotModels?: { opus?: string; sonnet?: string; haiku?: string; smallFast?: string };
   catalog?: ModelCatalogEntry[];
   harnessBaseUrl?: Partial<Record<AgentProvider, string>>;
   anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
