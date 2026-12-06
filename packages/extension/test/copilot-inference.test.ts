@@ -9,8 +9,14 @@ import {
 
 import {
   CopilotInferenceService,
+  CopilotDaemonNotConnectedError,
   CopilotRepairError,
+  MESSAGE_CREDENTIAL_REJECTED,
+  MESSAGE_DAEMON_NOT_CONNECTED,
   MESSAGE_DAEMON_RESTART,
+  MESSAGE_GH_FAILED,
+  MESSAGE_GH_MISSING,
+  MESSAGE_GH_TIMEOUT,
   MESSAGE_DISABLED,
   MESSAGE_NOT_ACCEPTED,
   MESSAGE_SIGN_IN_GH,
@@ -234,6 +240,56 @@ describe('prepareLaunch', () => {
     h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
     h.setCredential.mockRejectedValue(Object.assign(new Error('flag off'), { code: RpcErrorCodes.MethodNotFound }));
     expect(await failureOf(h.service.prepareLaunch(COPILOT_INFERENCE_PRESET, true))).toBe(MESSAGE_DAEMON_RESTART);
+  });
+
+  it('treats a cancelled VS Code consent prompt (a rejected interactive getSession) as signed out', async () => {
+    const h = harness();
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.getSession.mockRejectedValue(new Error('User did not consent to login.'));
+    h.setCredential.mockResolvedValue({ state: 'signed-out' });
+    expect(await failureOf(h.service.prepareLaunch(COPILOT_INFERENCE_PRESET, true))).toBe(MESSAGE_SIGN_IN_VSCODE);
+    expect(h.setCredential).toHaveBeenCalledWith({ source: 'vscode', clear: true });
+  });
+
+  it('returns the sign-in message from signIn when the consent prompt is cancelled', async () => {
+    const h = harness();
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.getSession.mockRejectedValue(new Error('User did not consent to login.'));
+    h.setCredential.mockResolvedValue({ state: 'signed-out' });
+    expect(await h.service.signIn()).toBe(MESSAGE_SIGN_IN_VSCODE);
+  });
+
+  it('keeps a silent getSession failure visible instead of reading it as signed out', async () => {
+    const h = harness();
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.getSession.mockRejectedValue(new Error('provider crashed'));
+    await expect(h.service.pushCredential(false)).rejects.toThrow('provider crashed');
+  });
+
+  it('does not call a credential validation failure a missing daemon feature', async () => {
+    const h = harness();
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.setCredential.mockRejectedValue(Object.assign(new Error('token has whitespace'), { code: RpcErrorCodes.InvalidParams }));
+    expect(await failureOf(h.service.prepareLaunch(COPILOT_INFERENCE_PRESET, true))).toBe(MESSAGE_CREDENTIAL_REJECTED);
+  });
+
+  it.each([
+    ['gh-missing', MESSAGE_GH_MISSING],
+    ['gh-timeout', MESSAGE_GH_TIMEOUT],
+    ['gh-failed', MESSAGE_GH_FAILED],
+    ['gh-not-logged-in', MESSAGE_SIGN_IN_GH],
+  ])('maps the gh failure %s to its own repair step', async (ghFailure, expected) => {
+    const h = harness({ 'copilotInference.enabled': true, 'copilotInference.tokenSource': 'gh' });
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.setCredential.mockRejectedValue(Object.assign(new Error('gh'), { code: RpcErrorCodes.AuthRequired, data: { ghFailure } }));
+    expect(await failureOf(h.service.prepareLaunch(COPILOT_INFERENCE_PRESET, true))).toBe(expected);
+  });
+
+  it('shows a repair message when the daemon is not connected', async () => {
+    const h = harness();
+    h.state.set(RISK_NOTICE_STATE_KEY, RISK_NOTICE_VERSION);
+    h.setCredential.mockRejectedValue(new CopilotDaemonNotConnectedError());
+    expect(await failureOf(h.service.prepareLaunch(COPILOT_INFERENCE_PRESET, true))).toBe(MESSAGE_DAEMON_NOT_CONNECTED);
   });
 
   it('with the gh source, never reads a VS Code session and maps a missing gh login to its repair step', async () => {

@@ -1,6 +1,7 @@
 import { codexStatusNotifier, type CodexStatus } from './codex-status.js';
 import {
   CopilotInferenceService,
+  CopilotDaemonNotConnectedError,
   CopilotRepairError,
   GITHUB_AUTH_PROVIDER_ID,
   GITHUB_AUTH_SCOPES,
@@ -585,7 +586,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     confirmRisk: async (message, acceptLabel) =>
       (await vscode.window.showWarningMessage(message, { modal: true }, acceptLabel)) === acceptLabel,
     setCredential: async (params) => {
-      if (client === undefined || !client.connected) throw new Error('The SessionPlane daemon is not connected yet.');
+      if (client === undefined || !client.connected) throw new CopilotDaemonNotConnectedError();
       return (await client.call('copilotInference.setCredential', params)).status;
     },
     getStatus: async () => {

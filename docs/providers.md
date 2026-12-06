@@ -61,7 +61,10 @@ The token stays in the daemon's memory. It is not written to disk, to settings, 
 | Message says | Meaning and fix |
 | --- | --- |
 | The profile is turned off, or the daemon has no Copilot support | Turn on `sessionplane.copilotInference.enabled`, then run `SessionPlane: Restart Daemon`. |
-| Sign in to GitHub | No GitHub session (or gh login). Run the sign-in command, or `gh auth login` for the `gh` source. |
+| Sign in to GitHub | No GitHub session (or gh login), including when the sign-in prompt was cancelled. Run the sign-in command, or `gh auth login` for the `gh` source. |
+| The gh CLI was not found, did not answer in time, or failed | Install `gh` and run `gh auth login`, try again, or set `tokenSource` to `vscode`. |
+| The daemon rejected the GitHub credential as malformed | Sign in again; report a bug if it repeats. |
+| The daemon is not connected yet | Wait a moment and try again. |
 | The account has no Copilot plan | The signed-in account is not entitled to Copilot. Sign in with another account or switch `tokenSource`. |
 | The Copilot API could not be reached | Check your network and try again. |
 
