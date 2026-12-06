@@ -1,11 +1,11 @@
 ---
 id: TASK-159.4
 title: Copilot provider profile and GitHub sign-in in the extension
-status: Pending Review
+status: Done
 assignee:
   - '@factory'
 created_date: '2026-12-01T20:35:27Z'
-updated_date: '2026-12-06T08:52:28Z'
+updated_date: '2026-12-06T08:53:27Z'
 labels:
   - copilot
   - extension
@@ -210,3 +210,9 @@ starting: worktree
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] Claude sessions can run on GitHub Copilot inference through the "GitHub Copilot (unofficial)" profile: machine-scoped enable and token-source settings, trusted workspaces only, a versioned one-time risk notice, GitHub sign-in through VS Code (default) or gh with the token held in daemon memory only, repair messages for each failure, per-slot model settings, and user docs. Verified in a real VS Code on E2B (risk notice, gating, sign-in prompt and repair messages, including a cancelled-sign-in bug found and fixed) and on macOS (a live Copilot turn with Write and Read tool use via the VS Code sign-in). Full workspace tests pass on the feature branch after merge (555cdc4). Criterion 8 is partly met: 403/429 bodies, Opus and business/enterprise plans were unreachable with the available account. Refresh on session change and untrusted-workspace hiding are unit-tested only. The work is on feature/task-159-copilot-inference, not main.
+<!-- SECTION:FINAL_SUMMARY:END -->
