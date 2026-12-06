@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@factory'
 created_date: '2026-12-01T20:35:27Z'
-updated_date: '2026-12-06T08:17:53Z'
+updated_date: '2026-12-06T08:30:49Z'
 labels:
   - copilot
   - extension
@@ -166,6 +166,28 @@ Run page: http://127.0.0.1:4747/p/vsagent/t/TASK-159.4?run=21
 | 9 | In VS Code Settings, change "Copilot Inference: Token Source" to gh. Choose "GitHub Copilot (unofficial)" in the new-session provider picker again. Record exactly what message appears (the gh CLI is not logged in, and may not be installed, in this sandbox). Pass if a clear repair message appears instead of a failed chat turn; quote the message text in the note. | pass | With Token Source set to gh, a warning appeared instead of a failed chat turn: 'SessionPlane: The gh CLI has no GitHub login. Run "gh auth login" in a terminal, or set sessionplane.copilotInference.tokenSource to "vscode". The session was not started.' | ![027-gh-result-expanded-2.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-14-25-952Z-80995/027-gh-result-expanded-2.png) |
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Real VS Code check on E2B (VS Code 1.105.1, VSIX built from factory/TASK-159.4-r1 at 9129cbf, no GitHub credential in the sandbox): 8 of 9 items passed. Found a bug: cancelling VS Code's GitHub sign-in consent prompt during session create shows "could not create session: Error: User did not consent to login." instead of the sign-in repair message. Cause: vscode.authentication.getSession(createIfNone: true) rejects when the user cancels, and CopilotInference.pushCredential rethrows anything that is not an RPC error; the unit test fake returns undefined instead of rejecting. Not covered by this run: untrusted workspace (run script disables workspace trust), and a live Copilot turn inside VS Code (needs a GitHub credential in the sandbox).
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30 / subagent repair-a] Branch fix/task-159.4-repair-a (from factory/TASK-159.4-r1), commits 9605312 (daemon returns gh failure code as RPC error data) and 3cea0f3 (extension mapping: cancelled sign-in = signed out, InvalidParams = credential-rejected message, gh-missing/timeout/failed messages, CopilotDaemonNotConnectedError in the setCredential adapter, docs/providers.md table). Tests: protocol 89 pass, extension 811 pass, daemon 1495 pass with 1 failure in job-supervisor tiny-chunk test that passes when rerun alone (18/18); tsc -b clean for the 3 packages. Not merged. Design doc copilot-claude-transport.md needs an update for the new error data and messages.
+
+## Verification evidence: PASS
+
+- Run: `2026-12-06T08-28-18-035Z-29710`
+- Date: 2026-12-06
+- Git: `main` @ `c3d679a97a24`
+- Model: sonnet
+- Driver: 75 turns, cost $0.3656
+- Result: PASS (4/4 items passed)
+- Video: [session.mp4](../../.verify-runs/2026-12-06T08-28-18-035Z-29710/session.mp4) (local only, not committed)
+- Report: [report.json](../../.verify-runs/2026-12-06T08-28-18-035Z-29710/report.json) (local only, not committed)
+
+| # | Item | Status | Note | Screenshot |
+| --- | --- | --- | --- | --- |
+| 1 | Open Settings (Ctrl+,), search "copilotInference", check "Copilot Inference: Enabled", then run the Command Palette command "SessionPlane: Restart Daemon" and confirm "GitHub Copilot (unofficial)" is listed in the new-session provider picker ("SessionPlane: New Session with Provider"). | pass | After enabling copilotInference and restarting the daemon ('SessionPlane daemon restarted on the current build.'), the picker lists 'GitHub Copilot (unofficial) claude-haiku-4-5'. | ![004-provider-picker.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-28-18-035Z-29710/004-provider-picker.png) |
+| 2 | Choose "GitHub Copilot (unofficial)" in that picker and accept the risk notice. When VS Code shows its GitHub sign-in consent prompt, click Cancel (close any browser that opens). Expand the resulting notification and confirm it tells you to sign in to GitHub and names the command "SessionPlane: Sign In to GitHub for Copilot (unofficial)". Fail if any notification says "could not create session" or "User did not consent". Quote the message text. | pass | After accepting the risk notice and cancelling the GitHub prompt, the notification reads: 'SessionPlane: Sign in to GitHub to use GitHub Copilot (unofficial). Run "SessionPlane: Sign In to GitHub for Copilot (unofficial)" and allow SessionPlane in the VS Code prompt. The session was not started.' There is no 'could not create session' or 'User did not consent' text. | ![009-notif-full-text.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-28-18-035Z-29710/009-notif-full-text.png) |
+| 3 | Run the Command Palette command "SessionPlane: Sign In to GitHub for Copilot (unofficial)", click Cancel on VS Code's GitHub prompt, and expand any notification. Pass if no raw error such as "User did not consent to login" appears; quote whatever message appears. | pass | After cancelling the sign-in command's prompt, the notification reads: 'SessionPlane: Sign in to GitHub to use GitHub Copilot (unofficial). Run "SessionPlane: Sign In to GitHub for Copilot (unofficial)" and allow SessionPlane in the VS Code prompt.' No raw error appears. | ![012-signin-notif-text.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-28-18-035Z-29710/012-signin-notif-text.png) |
+| 4 | In VS Code Settings, change "Copilot Inference: Token Source" to gh. Open a terminal and run "which gh; gh auth status" and note the output. Then choose "GitHub Copilot (unofficial)" in the new-session provider picker again. Expand the notification and quote it. Pass if the message matches the terminal result (gh not installed: tells you to install gh or switch the token source to vscode; gh installed but logged out: tells you to run gh auth login) and no chat turn starts. | pass | The terminal shows 'bash: gh: command not found' (014-terminal-gh.png). With Token Source set to gh, the notification reads: 'SessionPlane: The gh CLI was not found. Install it from https://cli.github.com and run "gh auth login", or set sessionplane.copilotInference.tokenSource to "vscode". The session was not started.' No chat turn started. | ![018-gh-notif-expanded.png](../../docs/verify-evidence/TASK-159.4/2026-12-06T08-28-18-035Z-29710/018-gh-notif-expanded.png) |
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Repair-message fixes, not merged: fix/task-159.4-repair-a (9605312 daemon returns the gh failure code as RPC error data; 3cea0f3 extension maps cancelled sign-in, credential validation failure, gh-missing/timeout/failed and daemon-not-connected to their own repair messages) and fix/task-159.4-repair-b (5bce332 resume of a Copilot-bound session with the setting off or an untrusted workspace shows the disabled/untrusted repair message instead of "profile is missing"). Orchestrator reran copilot-inference.test.ts on repair-b: 37 of 37 passed. Subagent-reported: extension 814 passed, protocol 89, daemon 1495 passed with 1 failure in job-supervisor.test.ts that passed 18 of 18 when rerun alone (not diagnosed). E2B rerun on a VSIX built from repair-b: 4 of 4 passed, including the cancelled-sign-in case that failed before. Still open: copilot-claude-transport.md error-mapping text needs reconciling after merge; the resume fix has unit tests only; live Copilot turn in a real VS Code pending (to be run on the Mac).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
