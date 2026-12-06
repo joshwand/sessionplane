@@ -1,10 +1,11 @@
 ---
 id: TASK-159.5
 title: Copilot model catalog and credit usage for Claude profiles
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-03T16:23:46Z'
+updated_date: '2026-12-06T09:00:22Z'
 labels:
   - copilot
   - models
@@ -44,3 +45,17 @@ Copilot enables a per-account subset of Claude models (some disabled by policy o
 <!-- SECTION:NOTES:BEGIN -->
 [6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Scope widened per approved design copilot-claude-transport.md section 9.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-06T09:00:22Z
+
+---
+
+executor: claude
+session: bfc81fa3-bf67-4dea-81e8-9a92c19e3a30
+starting: research and plan (Opus planning agent) against copilot-claude-transport.md and the feature branch
+
+---
+<!-- COMMENTS:END -->
