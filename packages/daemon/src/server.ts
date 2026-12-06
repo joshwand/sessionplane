@@ -38,7 +38,8 @@ import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
 import { missingCwdMessage, resolveResumeCwd } from './resume-cwd.js';
-import { validateEnvironment, type ModelShortlistKey } from '@sessionplane/protocol';
+import { validateEnvironment, type CopilotCredentialErrorData, type ModelShortlistKey } from '@sessionplane/protocol';
+import { GhTokenError } from './copilot-credential.js';
 import type {
   ChatItem,
   DaemonStatus,
@@ -2303,6 +2304,7 @@ export class DaemonServer {
         request.id,
         known?.code ?? RpcErrorCodes.InternalError,
         known?.message ?? String(error),
+        known?.data,
       );
     }
   }
@@ -2323,8 +2325,9 @@ export class DaemonServer {
     id: number | string | null,
     code: number,
     message: string,
+    data?: unknown,
   ): void {
-    this.sendReply(connection, { jsonrpc: '2.0', id, error: { code, message } });
+    this.sendReply(connection, { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } });
   }
 
   /** Codex native commands never travel as ordinary model prompts. */
@@ -3063,7 +3066,8 @@ export class DaemonServer {
         try {
           return { status: await service.setCredential({ source, ...(token === undefined ? {} : { token }), ...(login === undefined ? {} : { login }), ...(clear === true ? { clear } : {}) }) };
         } catch (err) {
-          throw new RpcError(RpcErrorCodes.AuthRequired, `could not read the gh token (${err instanceof Error ? err.message : 'failed'})`);
+          const ghFailure: CopilotCredentialErrorData | undefined = err instanceof GhTokenError ? { ghFailure: err.code } : undefined;
+          throw new RpcError(RpcErrorCodes.AuthRequired, `could not read the gh token (${err instanceof Error ? err.message : 'failed'})`, ghFailure);
         }
       }
       case 'models.shortlist.get': {
@@ -6254,6 +6258,7 @@ export class RpcError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message);
   }

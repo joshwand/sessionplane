@@ -1,12 +1,14 @@
 import { codexStatusNotifier, type CodexStatus } from './codex-status.js';
 import {
   CopilotInferenceService,
+  CopilotDaemonNotConnectedError,
   CopilotRepairError,
   GITHUB_AUTH_PROVIDER_ID,
   GITHUB_AUTH_SCOPES,
   COPILOT_ENABLED_KEY,
   COPILOT_TOKEN_SOURCE_KEY,
   copilotDaemonEnv,
+  missingCopilotProfileRepair,
   setWorkspaceTrustReader,
 } from './copilot-inference.js';
 import { existsSync } from 'node:fs';
@@ -585,7 +587,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     confirmRisk: async (message, acceptLabel) =>
       (await vscode.window.showWarningMessage(message, { modal: true }, acceptLabel)) === acceptLabel,
     setCredential: async (params) => {
-      if (client === undefined || !client.connected) throw new Error('The SessionPlane daemon is not connected yet.');
+      if (client === undefined || !client.connected) throw new CopilotDaemonNotConnectedError();
       return (await client.call('copilotInference.setCredential', params)).status;
     },
     getStatus: async () => {
@@ -768,6 +770,8 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // create-time behavior; only an entirely absent profile blocks resume.
       const profile = profiles.find((candidate) => candidate.id === profileId);
       if (profile === undefined) {
+        const repair = missingCopilotProfileRepair(profileId, configuration);
+        if (repair !== undefined) throw new CopilotRepairError(repair);
         throw new Error(
           `Session uses provider profile '${profileId}', but that profile is missing. Restore its configuration before resuming.`,
         );

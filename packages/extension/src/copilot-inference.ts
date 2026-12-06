@@ -7,8 +7,11 @@
 // data. See _memory/knowledgeBase/designs/copilot-claude-transport.md.
 
 import {
+  COPILOT_INFERENCE_PRESET_ID,
   COPILOT_PROXY_TRANSPORT,
   RpcErrorCodes,
+  type CopilotCredentialErrorData,
+  type CopilotGhFailureCode,
   type CopilotInferenceStatus,
   type CopilotInferenceTokenSource,
   type ProviderProfile,
@@ -55,6 +58,16 @@ export const MESSAGE_SIGN_IN_VSCODE =
   'Sign in to GitHub to use GitHub Copilot (unofficial). Run "SessionPlane: Sign In to GitHub for Copilot (unofficial)" and allow SessionPlane in the VS Code prompt.';
 export const MESSAGE_SIGN_IN_GH =
   'The gh CLI has no GitHub login. Run "gh auth login" in a terminal, or set sessionplane.copilotInference.tokenSource to "vscode".';
+export const MESSAGE_GH_MISSING =
+  'The gh CLI was not found. Install it from https://cli.github.com and run "gh auth login", or set sessionplane.copilotInference.tokenSource to "vscode".';
+export const MESSAGE_GH_TIMEOUT =
+  'The gh CLI did not answer in time. Try again, or set sessionplane.copilotInference.tokenSource to "vscode".';
+export const MESSAGE_GH_FAILED =
+  'The gh CLI failed to provide a token. Run "gh auth status" in a terminal to see why, or set sessionplane.copilotInference.tokenSource to "vscode".';
+export const MESSAGE_CREDENTIAL_REJECTED =
+  'The SessionPlane daemon rejected the GitHub credential as malformed. Sign in again, and if it keeps happening, report it as a bug.';
+export const MESSAGE_DAEMON_NOT_CONNECTED =
+  'The SessionPlane daemon is not connected yet. Try again in a moment.';
 export const MESSAGE_UNAVAILABLE =
   'The GitHub Copilot API could not be reached. Check your network connection and try again.';
 export const MESSAGE_STILL_CHECKING =
@@ -114,6 +127,21 @@ export function copilotPresetVisible(config: ConfigurationReader): boolean {
   return copilotInferenceEnabled(config) && workspaceTrustReader();
 }
 
+/**
+ * The repair message for a session bound to the Copilot preset whose profile
+ * no longer resolves because the setting is off or the workspace is untrusted.
+ * Undefined for any other profile id, or when the preset is offered.
+ */
+export function missingCopilotProfileRepair(
+  profileId: string,
+  config: ConfigurationReader,
+): string | undefined {
+  if (profileId !== COPILOT_INFERENCE_PRESET_ID) return undefined;
+  if (!copilotInferenceEnabled(config)) return MESSAGE_DISABLED;
+  if (!workspaceTrustReader()) return MESSAGE_UNTRUSTED;
+  return undefined;
+}
+
 export function usesCopilotTransport(profile: ProviderProfile | undefined): boolean {
   return profile?.transport === COPILOT_PROXY_TRANSPORT;
 }
@@ -148,6 +176,25 @@ export function repairMessageForStatus(
     case 'checking':
       return MESSAGE_STILL_CHECKING;
   }
+}
+
+/** Thrown by the daemon connection adapter when there is no live daemon connection to send on. */
+export class CopilotDaemonNotConnectedError extends CopilotRepairError {
+  constructor() {
+    super(MESSAGE_DAEMON_NOT_CONNECTED);
+    this.name = 'CopilotDaemonNotConnectedError';
+  }
+}
+
+const GH_FAILURE_MESSAGES: Partial<Record<CopilotGhFailureCode, string>> = {
+  'gh-missing': MESSAGE_GH_MISSING,
+  'gh-timeout': MESSAGE_GH_TIMEOUT,
+  'gh-failed': MESSAGE_GH_FAILED,
+};
+
+function ghFailureCode(error: unknown): CopilotGhFailureCode | undefined {
+  const data = (error as { data?: Partial<CopilotCredentialErrorData> } | undefined)?.data;
+  return data?.ghFailure;
 }
 
 function rpcCode(error: unknown): number | undefined {
@@ -190,7 +237,7 @@ export class CopilotInferenceService {
     const source = this.source();
     try {
       if (source === 'gh') return await this.deps.setCredential({ source: 'gh' });
-      const session = await this.deps.getSession(interactive);
+      const session = await this.sessionOrSignedOut(interactive);
       if (session === undefined) return await this.deps.setCredential({ source: 'vscode', clear: true });
       return await this.deps.setCredential({
         source: 'vscode',
@@ -200,12 +247,29 @@ export class CopilotInferenceService {
     } catch (error) {
       const code = rpcCode(error);
       if (code === RpcErrorCodes.AuthRequired) {
+        const failure = source === 'gh' ? ghFailureCode(error) : undefined;
+        const ghMessage = failure === undefined ? undefined : GH_FAILURE_MESSAGES[failure];
+        if (ghMessage !== undefined) throw new CopilotRepairError(ghMessage);
         return { state: 'signed-out', source, message: error instanceof Error ? error.message : undefined } as CopilotInferenceStatus;
       }
-      if (code === RpcErrorCodes.MethodNotFound || code === RpcErrorCodes.InvalidParams) {
-        return { state: 'disabled', source };
-      }
+      if (code === RpcErrorCodes.MethodNotFound) return { state: 'disabled', source };
+      if (code === RpcErrorCodes.InvalidParams) throw new CopilotRepairError(MESSAGE_CREDENTIAL_REJECTED);
       throw error;
+    }
+  }
+
+  /**
+   * The GitHub session, or undefined when there is none. VS Code rejects an
+   * interactive lookup when the user declines the consent prompt, which is the
+   * same outcome as having no session.
+   */
+  private async sessionOrSignedOut(interactive: boolean): Promise<GithubSessionLike | undefined> {
+    try {
+      return await this.deps.getSession(interactive);
+    } catch (error) {
+      if (!interactive) throw error;
+      this.log(`GitHub sign-in did not complete: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
     }
   }
 
