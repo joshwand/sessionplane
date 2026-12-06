@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@factory'
 created_date: '2026-12-01T20:35:27Z'
-updated_date: '2026-12-06T08:36:27Z'
+updated_date: '2026-12-06T08:43:49Z'
 labels:
   - copilot
   - extension
@@ -26,21 +26,21 @@ Users need a way to choose Copilot as the inference source for a Claude session 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Copilot preset is available for Claude profiles and is labelled as using an undocumented endpoint
-- [ ] #2 The extension obtains the GitHub token by the design's chosen source, passes it to the daemon in memory only, and refreshes it on session change
-- [ ] #3 A signed-out or non-Copilot account produces a clear repair message rather than a failed turn
-- [ ] #4 A live Claude session on a Copilot profile completes a turn with tool use
-- [ ] #5 Machine-scoped settings sessionplane.copilotInference.enabled (off by default) and sessionplane.copilotInference.tokenSource (VS Code sign-in by default, gh CLI as an alternative) control the feature, and the preset appears only in trusted workspaces
-- [ ] #6 A one-time risk notice states the endpoint is undocumented, use counts against Copilot credits and is at the user's own risk; acceptance is stored with a version so a changed notice asks again; the profile chip and picker keep the (unofficial) label
-- [ ] #7 Per-slot default model settings for Opus, Sonnet and Haiku are offered on Copilot profiles
+- [x] #1 A Copilot preset is available for Claude profiles and is labelled as using an undocumented endpoint
+- [x] #2 The extension obtains the GitHub token by the design's chosen source, passes it to the daemon in memory only, and refreshes it on session change
+- [x] #3 A signed-out or non-Copilot account produces a clear repair message rather than a failed turn
+- [x] #4 A live Claude session on a Copilot profile completes a turn with tool use
+- [x] #5 Machine-scoped settings sessionplane.copilotInference.enabled (off by default) and sessionplane.copilotInference.tokenSource (VS Code sign-in by default, gh CLI as an alternative) control the feature, and the preset appears only in trusted workspaces
+- [x] #6 A one-time risk notice states the endpoint is undocumented, use counts against Copilot credits and is at the user's own risk; acceptance is stored with a version so a changed notice asks again; the profile chip and picker keep the (unofficial) label
+- [x] #7 Per-slot default model settings for Opus, Sonnet and Haiku are offered on Copilot profiles
 - [ ] #8 The live test records the 403/429 bodies for a non-Copilot account or exhausted credits where reachable, streaming with tool use and with thinking in one turn, the thinking style Claude Code picks per model, and whether /models marks integrator-gated models
-- [ ] #9 User documentation for providers describes the Copilot preset, its risk and its settings
+- [x] #9 User documentation for providers describes the Copilot preset, its risk and its settings
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -190,6 +190,8 @@ Run page: http://127.0.0.1:4747/p/vsagent/t/TASK-159.4?run=21
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Repair-message fixes, not merged: fix/task-159.4-repair-a (9605312 daemon returns the gh failure code as RPC error data; 3cea0f3 extension maps cancelled sign-in, credential validation failure, gh-missing/timeout/failed and daemon-not-connected to their own repair messages) and fix/task-159.4-repair-b (5bce332 resume of a Copilot-bound session with the setting off or an untrusted workspace shows the disabled/untrusted repair message instead of "profile is missing"). Orchestrator reran copilot-inference.test.ts on repair-b: 37 of 37 passed. Subagent-reported: extension 814 passed, protocol 89, daemon 1495 passed with 1 failure in job-supervisor.test.ts that passed 18 of 18 when rerun alone (not diagnosed). E2B rerun on a VSIX built from repair-b: 4 of 4 passed, including the cancelled-sign-in case that failed before. Still open: copilot-claude-transport.md error-mapping text needs reconciling after merge; the resume fix has unit tests only; live Copilot turn in a real VS Code pending (to be run on the Mac).
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Live turn in a real VS Code on macOS (criterion 4), VSIX built from fix/task-159.4-repair-b, isolated VS Code user-data, extensions and HOME so the everyday daemon was untouched; token source vscode (VS Code GitHub sign-in, the source not exercised live before). User ran it and reported it worked. Orchestrator checked the artifacts: transcript d1906197-dbb9-45a4-9181-96a9a8a4428a shows model claude-haiku-4-5-20251001 with thinking, a Write of hello.txt and a Read returning "hi"; hello.txt contains "hi"; daemon.log has 3 "copilot proxy request" lines and no Copilot errors (only an unrelated codex model-list failure, as the isolated HOME has no codex login); a grep of the isolated .sessionplane and .claude folders for gho_/ghu_/ghp_ tokens found none. Not checked by the orchestrator: the "(unofficial)" chip and the sign-out repair path in this run (the user reported overall success only).
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. User approved; merged fix/task-159.4-repair-b (incl. repair-a) into factory/TASK-159.4-r1 as d4d8706. Memory reconciled on main: copilot-claude-transport.md and systemArchitecture.md brought over from the task branch (main had not changed them since the branch point) and the design updated for the repair-message mapping, gh failure codes as RPC error data, the cancelled-consent behaviour and the resume repair path. The task branch still carries the older design text; take main's version when the branches merge. Criteria checked: 1-7 and 9, with these limits: criterion 2 refresh on session change and criterion 5 untrusted-workspace hiding are covered by unit tests only, not a real VS Code. Criterion 8 left unchecked: 403/429 bodies and Opus were unreachable with the available account. Task branch not yet merged into feature/task-159-copilot-inference.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
