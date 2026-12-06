@@ -2,8 +2,8 @@
 
 Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the daemon
 side of the transport (TASK-159.6) are built on `feature/task-159-copilot-inference`, and the extension side (TASK-159.4: preset,
-settings, risk notice, sign-in, slot-model settings, user documentation) is built on its subtask
-branch and not yet merged into that feature branch. A live Claude session has completed a turn
+settings, risk notice, sign-in, slot-model settings, user documentation) is merged into that
+feature branch. A live Claude session has completed a turn
 with tool use through the whole path, including one in a real VS Code with the VS Code
 GitHub sign-in (TASK-159.4). Nothing is on main. Parent task
 TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).

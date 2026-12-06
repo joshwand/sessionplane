@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@factory'
 created_date: '2026-12-01T20:35:27Z'
-updated_date: '2026-12-06T08:43:49Z'
+updated_date: '2026-12-06T08:52:28Z'
 labels:
   - copilot
   - extension
@@ -192,6 +192,8 @@ Run page: http://127.0.0.1:4747/p/vsagent/t/TASK-159.4?run=21
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Live turn in a real VS Code on macOS (criterion 4), VSIX built from fix/task-159.4-repair-b, isolated VS Code user-data, extensions and HOME so the everyday daemon was untouched; token source vscode (VS Code GitHub sign-in, the source not exercised live before). User ran it and reported it worked. Orchestrator checked the artifacts: transcript d1906197-dbb9-45a4-9181-96a9a8a4428a shows model claude-haiku-4-5-20251001 with thinking, a Write of hello.txt and a Read returning "hi"; hello.txt contains "hi"; daemon.log has 3 "copilot proxy request" lines and no Copilot errors (only an unrelated codex model-list failure, as the isolated HOME has no codex login); a grep of the isolated .sessionplane and .claude folders for gho_/ghu_/ghp_ tokens found none. Not checked by the orchestrator: the "(unofficial)" chip and the sign-out repair path in this run (the user reported overall success only).
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. User approved; merged fix/task-159.4-repair-b (incl. repair-a) into factory/TASK-159.4-r1 as d4d8706. Memory reconciled on main: copilot-claude-transport.md and systemArchitecture.md brought over from the task branch (main had not changed them since the branch point) and the design updated for the repair-message mapping, gh failure codes as RPC error data, the cancelled-consent behaviour and the resume repair path. The task branch still carries the older design text; take main's version when the branches merge. Criteria checked: 1-7 and 9, with these limits: criterion 2 refresh on session change and criterion 5 untrusted-workspace hiding are covered by unit tests only, not a real VS Code. Criterion 8 left unchecked: 403/429 bodies and Opus were unreachable with the available account. Task branch not yet merged into feature/task-159-copilot-inference.
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. User approved; merged factory/TASK-159.4-r1 into feature/task-159-copilot-inference as 555cdc4. Full workspace build and test on the merged feature branch, run by the orchestrator: protocol 89, session-view 75, transcript 259, webview 1198, daemon 1496 passed and 5 skipped, extension 814; no failures. Criterion 8 accepted by the user as partly met (403/429 bodies, Opus and business/enterprise plans unreachable). Repair branches and their worktrees removed. Feature branch not merged into main.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
