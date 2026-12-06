@@ -8,6 +8,7 @@ import {
   COPILOT_ENABLED_KEY,
   COPILOT_TOKEN_SOURCE_KEY,
   copilotDaemonEnv,
+  missingCopilotProfileRepair,
   setWorkspaceTrustReader,
 } from './copilot-inference.js';
 import { existsSync } from 'node:fs';
@@ -769,6 +770,8 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // create-time behavior; only an entirely absent profile blocks resume.
       const profile = profiles.find((candidate) => candidate.id === profileId);
       if (profile === undefined) {
+        const repair = missingCopilotProfileRepair(profileId, configuration);
+        if (repair !== undefined) throw new CopilotRepairError(repair);
         throw new Error(
           `Session uses provider profile '${profileId}', but that profile is missing. Restore its configuration before resuming.`,
         );

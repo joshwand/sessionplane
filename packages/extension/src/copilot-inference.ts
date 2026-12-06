@@ -7,6 +7,7 @@
 // data. See _memory/knowledgeBase/designs/copilot-claude-transport.md.
 
 import {
+  COPILOT_INFERENCE_PRESET_ID,
   COPILOT_PROXY_TRANSPORT,
   RpcErrorCodes,
   type CopilotCredentialErrorData,
@@ -124,6 +125,21 @@ export function setWorkspaceTrustReader(reader: () => boolean): void {
 /** Whether the Copilot preset should be offered: the machine setting is on and the workspace is trusted. */
 export function copilotPresetVisible(config: ConfigurationReader): boolean {
   return copilotInferenceEnabled(config) && workspaceTrustReader();
+}
+
+/**
+ * The repair message for a session bound to the Copilot preset whose profile
+ * no longer resolves because the setting is off or the workspace is untrusted.
+ * Undefined for any other profile id, or when the preset is offered.
+ */
+export function missingCopilotProfileRepair(
+  profileId: string,
+  config: ConfigurationReader,
+): string | undefined {
+  if (profileId !== COPILOT_INFERENCE_PRESET_ID) return undefined;
+  if (!copilotInferenceEnabled(config)) return MESSAGE_DISABLED;
+  if (!workspaceTrustReader()) return MESSAGE_UNTRUSTED;
+  return undefined;
 }
 
 export function usesCopilotTransport(profile: ProviderProfile | undefined): boolean {

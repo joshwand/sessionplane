@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COPILOT_INFERENCE_PRESET,
+  COPILOT_INFERENCE_PRESET_ID,
   RpcErrorCodes,
   type CopilotInferenceStatus,
   type ProviderProfile,
@@ -28,6 +29,7 @@ import {
   RISK_NOTICE_VERSION,
   copilotDaemonEnv,
   copilotPresetVisible,
+  missingCopilotProfileRepair,
   repairMessageForStatus,
   setWorkspaceTrustReader,
   type CopilotInferenceDeps,
@@ -117,6 +119,31 @@ describe('Copilot preset visibility', () => {
     const off = resolveProfilePreferences(config({ 'claude.primaryProfile': 'github-copilot' }), 'claude');
     expect(off.primaryProfile).toBeUndefined();
     expect(off.warnings.join(' ')).toContain("'github-copilot' does not exist");
+  });
+});
+
+describe('missingCopilotProfileRepair', () => {
+  beforeEach(() => setWorkspaceTrustReader(() => true));
+
+  it('reports the disabled message when the setting is off', () => {
+    expect(missingCopilotProfileRepair(COPILOT_INFERENCE_PRESET_ID, config({}))).toBe(MESSAGE_DISABLED);
+    expect(
+      missingCopilotProfileRepair(COPILOT_INFERENCE_PRESET_ID, config({ 'copilotInference.enabled': false })),
+    ).toBe(MESSAGE_DISABLED);
+  });
+
+  it('reports the untrusted message when enabled in an untrusted workspace', () => {
+    setWorkspaceTrustReader(() => false);
+    expect(
+      missingCopilotProfileRepair(COPILOT_INFERENCE_PRESET_ID, config({ 'copilotInference.enabled': true })),
+    ).toBe(MESSAGE_UNTRUSTED);
+  });
+
+  it('stays silent for other profiles and when the preset is offered', () => {
+    expect(missingCopilotProfileRepair('some-other-profile', config({}))).toBeUndefined();
+    expect(
+      missingCopilotProfileRepair(COPILOT_INFERENCE_PRESET_ID, config({ 'copilotInference.enabled': true })),
+    ).toBeUndefined();
   });
 });
 
