@@ -12,6 +12,7 @@ import {
   MODEL_PICKER_SHORTLIST_THRESHOLD,
   PERMISSION_MODE_CHOICES,
   isPermissionMode,
+  type CopilotSessionUsage,
   type ModelShortlist,
   type Session,
 } from '@sessionplane/protocol';
@@ -145,6 +146,54 @@ export function spendText(costUsd: number): string {
   return `$${costUsd.toFixed(SPEND_DECIMALS)}${SPEND_FLOOR_SUFFIX}`;
 }
 
+/** Credits are shown to one decimal below this value and as whole numbers at or above it. */
+const CREDITS_WHOLE_FROM = 100;
+const CREDITS_DECIMALS = 1;
+const CREDITS_SEPARATOR = ' · ';
+const CREDITS_UNIT = 'credits';
+const TOKEN_FORMAT = new Intl.NumberFormat('en-US');
+
+/**
+ * GitHub Copilot usage the daemon summed for the session, when it reports any.
+ * Like the cost it arrives as untyped JSON, so the numeric fields are checked at
+ * runtime; a malformed object reads as absent.
+ */
+export function readCopilotUsage(session: Session | undefined): CopilotSessionUsage | undefined {
+  const value: unknown = session?.copilotUsage;
+  if (typeof value !== 'object' || value === null) return undefined;
+  const usage = value as Record<string, unknown>;
+  const fields = ['credits', 'requests', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens'] as const;
+  for (const field of fields) {
+    const n = usage[field];
+    if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
+  }
+  return value as CopilotSessionUsage;
+}
+
+/** "3.8 credits" under 100 credits, "1234 credits" from 100 up. */
+export function creditsText(credits: number): string {
+  const amount = credits >= CREDITS_WHOLE_FROM ? Math.round(credits).toString() : credits.toFixed(CREDITS_DECIMALS);
+  return `${amount} ${CREDITS_UNIT}`;
+}
+
+/** Credits readout placed after the spend chip: " · 3.8 credits". */
+export function creditsChipText(usage: CopilotSessionUsage): string {
+  return `${CREDITS_SEPARATOR}${creditsText(usage.credits)}`;
+}
+
+/** Hover text listing the requests and token counts behind the credits readout. */
+export function copilotUsageTitle(usage: CopilotSessionUsage): string {
+  const tokens = (n: number): string => TOKEN_FORMAT.format(n);
+  return [
+    `GitHub Copilot usage: ${creditsText(usage.credits)}`,
+    `Requests: ${tokens(usage.requests)}`,
+    `Input tokens: ${tokens(usage.inputTokens)}`,
+    `Output tokens: ${tokens(usage.outputTokens)}`,
+    `Cache-read tokens: ${tokens(usage.cacheReadTokens)}`,
+    `Cache-creation tokens: ${tokens(usage.cacheCreationTokens)}`,
+  ].join('\n');
+}
+
 /**
  * The modes to offer, given whatever mode the session currently reports. The
  * supported set comes from the protocol so every client names the modes the
@@ -194,6 +243,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
     ...(m.description !== undefined ? { description: m.description } : {}),
     ...(m.contextLength !== undefined ? { contextLength: m.contextLength } : {}),
     ...(m.pricing !== undefined ? { pricing: m.pricing } : {}),
+    ...(m.unavailable !== undefined ? { unavailable: m.unavailable } : {}),
   }));
 
   const shortlist = props.shortlist;
@@ -323,6 +373,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
 
 export function ComposerReadouts(props: ComposerReadoutsProps): JSX.Element {
   const costUsd = readCostUsd(props.session);
+  const copilotUsage = readCopilotUsage(props.session);
 
   return (
     <div className="toolbar-readouts">
@@ -332,6 +383,11 @@ export function ComposerReadouts(props: ComposerReadoutsProps): JSX.Element {
       {costUsd !== undefined && (
         <span className="spend-meter" title={SPEND_TITLE} aria-label={SPEND_TITLE}>
           {spendText(costUsd)}
+        </span>
+      )}
+      {copilotUsage !== undefined && (
+        <span className="credits-meter" title={copilotUsageTitle(copilotUsage)}>
+          {costUsd !== undefined ? creditsChipText(copilotUsage) : creditsText(copilotUsage.credits)}
         </span>
       )}
       <button
