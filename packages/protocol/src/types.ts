@@ -163,6 +163,12 @@ export interface Session {
    */
   costUsd?: number;
   /**
+   * Per-session GitHub Copilot usage summed by the daemon's Copilot proxy,
+   * persisted by the daemon across restarts. Absent when the session has not
+   * used the proxy.
+   */
+  copilotUsage?: CopilotSessionUsage;
+  /**
    * Delegated work under this session: subagents and backgrounded tool runs.
    * An attached runner reports the live list, which wins while it is attached.
    * With no runner reporting, the daemon derives the list from the subagent
@@ -1102,3 +1108,15 @@ export interface SearchHit {
 
 /** Where a search hit's text came from. Mirrors @sessionplane/transcript's SearchField. */
 export type SearchField = 'title' | 'user' | 'assistant' | 'thinking' | 'tool_input' | 'tool_output';
+
+/** GitHub Copilot usage summed over one session's proxied requests. */
+export interface CopilotSessionUsage {
+  /** Credits billed (1 credit = 0.01 USD). */
+  credits: number;
+  /** Proxied requests counted. */
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}
