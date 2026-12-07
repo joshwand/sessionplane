@@ -1,11 +1,11 @@
 ---
 id: TASK-127
 title: Render images and mermaid diagrams in session Markdown
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-24 00:25'
-updated_date: '2026-11-01 20:04'
+updated_date: '2026-12-07 06:43'
 labels: []
 dependencies: []
 ---

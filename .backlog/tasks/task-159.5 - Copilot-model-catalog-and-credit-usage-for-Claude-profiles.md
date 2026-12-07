@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-06T09:03:34Z'
+updated_date: '2026-12-07T06:49:04Z'
 labels:
   - copilot
   - models
@@ -58,12 +58,16 @@ Increments:
 8. Webview settings: slot inputs choose from the enabled catalog plus an other option.
 9. Live acceptance in VS Code, docs and memory reconciliation, full test gate.
 Order: 1 and 2, then 3 with 6, 7, 8 alongside, then 4, then 5, then 9.
+
+User decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30): 1 disabled and integrator-refused models shown greyed with reason, not selectable; 2 credits beside the spend chip in composer and session header, token counts in tooltip, model prices in USD with credits; 3 Copilot session spend is credits x $0.01, the SDK estimate ignored for copilot-proxy runs; 4 per-session Copilot usage PERSISTED to disk across daemon restarts (changes plan step 5); 5 slot overrides naming unavailable models fall back to the first enabled model of the family, settings screen offers enabled models plus other; 6 prices from GitHub's published credit table only (no /models billing or learned prices); 7 run the live /models probe. Increments merge into integration branch task-159.5-integration (worktree .claude/worktrees/task-159.5-int), which merges into the feature branch only with user approval.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Scope widened per approved design copilot-claude-transport.md section 9.
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Integrated on task-159.5-integration (not yet on the feature branch): protocol types a5722fd (ModelUnavailable, ModelPricing.credits, credit constants and helpers, Session.copilotUsage); extension pass-through 2093b80 (unavailable and credits reach composer rows; Copilot discovery already sends models.discover with the full profile and no credential, now tested); webview composer 2207b0b (greyed unselectable unavailable rows sorted last, credits beside USD prices, credits chip beside spend in composer and header); webview settings ccd3f33 (unavailable models listed separately with reason, slot selects of enabled models with Default and Other). Orchestrator checks after merging: protocol 99 passed; extension 818 passed; webview 1217 passed (one run had a single failure in custom-settings.test.tsx remote scope label, which passed alone and in two further full runs; not diagnosed); typecheck clean. Live /models probe (2026-12-06) found per-model credit prices and plan gating in billing; recorded in the Copilot reference doc; price-source decision re-asked. Daemon increments not started.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

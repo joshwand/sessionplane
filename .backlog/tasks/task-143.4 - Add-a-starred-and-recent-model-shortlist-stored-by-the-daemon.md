@@ -1,11 +1,11 @@
 ---
 id: TASK-143.4
 title: Add a starred and recent model shortlist stored by the daemon
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 02:57'
+updated_date: '2026-12-07 06:43'
 labels: []
 dependencies:
   - TASK-143.3

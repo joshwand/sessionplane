@@ -1,11 +1,11 @@
 ---
 id: TASK-127.4
 title: Fetch allow-listed remote images through the extension host
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-01 19:56'
-updated_date: '2026-11-01 20:04'
+updated_date: '2026-12-07 06:43'
 labels: []
 dependencies: []
 parent_task_id: TASK-127

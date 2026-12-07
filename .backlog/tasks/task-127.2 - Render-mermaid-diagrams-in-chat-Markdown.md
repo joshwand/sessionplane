@@ -1,11 +1,11 @@
 ---
 id: TASK-127.2
 title: Render mermaid diagrams in chat Markdown
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-01 16:49'
-updated_date: '2026-11-01 17:13'
+updated_date: '2026-12-07 06:42'
 labels: []
 dependencies: []
 parent_task_id: TASK-127

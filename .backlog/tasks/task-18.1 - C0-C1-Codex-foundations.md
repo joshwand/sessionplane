@@ -1,18 +1,18 @@
 ---
 id: TASK-18.1
 title: C0-C1 Codex foundations
-status: Pending Review
+type: feature
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:07'
-updated_date: '2026-09-05 01:06'
+updated_date: '2026-12-07 06:41'
 labels:
   - codex
   - parity
   - foundation
 dependencies: []
 parent_task_id: TASK-18
-type: feature
 ordinal: 31000
 ---
 
