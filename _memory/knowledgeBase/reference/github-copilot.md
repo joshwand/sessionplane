@@ -93,6 +93,29 @@ Haiku 5.5 10, 1 and 50. Cache write is 1.25 times input (inferred from `copilot_
 The `x-quota-snapshot-premium_interactions` header is in credits (entitlement 1500 on this
 plan; remaining count fell by about the billed amount; inferred from a small sample).
 
+`/models` carries prices and plan gating per model (probe of 2026-12-06, individual plan).
+Each Claude entry has `billing.token_prices` `{ batch_size, input_price, cache_price,
+output_price }` in nano-AIU per `batch_size` (1,000,000) tokens, and
+`billing.restricted_to`, a list of plans (`pro`, `pro_plus`, `business`, `enterprise`,
+`max`). `policy` is `{ state, terms }`; `terms` is a generic "Enable access to the latest
+<model>" sentence with a link, not a reason. `model_picker_enabled` follows `policy.state`.
+Prices in credits per million tokens (input / cache read / output):
+
+| Model | State | Credits | Plans |
+| --- | --- | --- | --- |
+| claude-haiku-4.5 | enabled | 100 / 10 / 500 | none listed |
+| claude-haiku-5.5 | enabled | 10 / 1 / 50 | pro and up |
+| claude-sonnet-5 | enabled | 200 / 20 / 1000 | pro and up |
+| claude-sonnet-5.5 | enabled | 200 / 10 / 1000 | pro and up |
+| claude-opus-5 | disabled | 500 / 50 / 2500 | pro_plus and up |
+| claude-opus-5.5 | disabled | 400 / 20 / 2000 | pro_plus and up |
+| claude-fable-5 | disabled | 1000 / 100 / 5000 | pro_plus and up |
+| claude-fable-5.1 | disabled | 1000 / 25 / 5000 | pro_plus and up |
+| claude-fable-5.2 | disabled | 800 / 20 / 4000 | pro_plus and up |
+
+The Haiku rates match the published table. `billing` has no cache-write price; it is
+1.25 times input per `copilot_usage`.
+
 Not verified: Sonnet, Opus and Fable calls, combined streaming with tools or thinking,
 rate limits, quota exhaustion behaviour, long-context pricing, business or enterprise
 plans.
