@@ -17,19 +17,20 @@ import { EnvironmentEditor } from './EnvironmentEditor.js';
 import { AdvancedProfileFields } from './AdvancedProfileFields.js';
 import { SessionDefaults } from './SessionDefaults.js';
 import { ModelPicker } from './ModelPicker.js';
+import { SlotModelSelect } from './SlotModelSelect.js';
 import { useSettingsModels } from './useSettingsModels.js';
 
 type Tab = 'defaults' | 'providers' | 'environment';
 type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>> & Pick<SettingsProfileFields, 'harnessBaseUrl' | 'anthropicCredentialVar' | 'modelDiscovery' | 'slotModels'>;
 
 type SlotKey = keyof NonNullable<SettingsProfileFields['slotModels']>;
-const SLOT_MODEL_INPUTS: readonly { key: SlotKey; label: string }[] = [
-  { key: 'opus', label: 'Opus default model' },
-  { key: 'sonnet', label: 'Sonnet default model' },
-  { key: 'haiku', label: 'Haiku default model' },
-  { key: 'smallFast', label: 'Background (small fast) model' },
+const SLOT_MODEL_INPUTS: readonly { key: SlotKey; label: string; family: string }[] = [
+  { key: 'opus', label: 'Opus default model', family: 'opus' },
+  { key: 'sonnet', label: 'Sonnet default model', family: 'sonnet' },
+  { key: 'haiku', label: 'Haiku default model', family: 'haiku' },
+  { key: 'smallFast', label: 'Background (small fast) model', family: 'haiku' },
 ];
-const SLOT_MODEL_HELP = 'Leave blank to use the first enabled Copilot model of that family. Background requests use the Haiku model when one is enabled, else the primary model.';
+const SLOT_MODEL_HELP = 'Choose Default to use the first enabled Copilot model of that family. If a saved model becomes unavailable, the first enabled model of that family is used instead. Only enabled models are listed; choose Other to enter a model ID by hand. Background requests use the Haiku model when one is enabled, else the primary model.';
 
 const EMPTY_DRAFT: Draft = { displayName: '', baseUrl: '', harnesses: ['claude'], credentialEnvVar: '', noAuth: false, primaryModel: '', subagentModel: '', catalog: [] };
 
@@ -87,12 +88,14 @@ function mergeLiveAndSaved(live: readonly ModelCatalogEntry[], saved: readonly M
     const discovered = merged.get(entry.id);
     const contextLength = discovered?.contextLength ?? entry.contextLength;
     const pricing = discovered?.pricing ?? entry.pricing;
+    const unavailable = discovered?.unavailable ?? entry.unavailable;
     merged.set(entry.id, {
       id: entry.id,
       canonical: entry.canonical,
       ...(entry.displayName !== undefined ? { displayName: entry.displayName } : discovered?.displayName !== undefined ? { displayName: discovered.displayName } : {}),
       ...(contextLength !== undefined ? { contextLength } : {}),
       ...(pricing !== undefined ? { pricing } : {}),
+      ...(unavailable !== undefined ? { unavailable } : {}),
     });
   }
   return [...merged.values()];
@@ -319,7 +322,7 @@ export function Settings(): JSX.Element {
           </fieldset>
           {copilot && <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Default models by family</legend>
             <p className="muted">{SLOT_MODEL_HELP}</p>
-            <div className="field-grid">{SLOT_MODEL_INPUTS.map(({ key: slot, label }) => <label className="field" key={slot}>{label}<input value={draft.slotModels?.[slot] ?? ''} onChange={(event) => setSlotModel(slot, event.target.value)} /></label>)}</div>
+            <div className="field-grid">{SLOT_MODEL_INPUTS.map(({ key: slot, label, family }) => <SlotModelSelect key={slot} label={label} family={family} value={draft.slotModels?.[slot] ?? ''} catalog={availableModels} onChange={(value) => setSlotModel(slot, value)} />)}</div>
           </fieldset>}
           {!draft.noAuth && !copilot && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
           <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <><span className="dirty">Unsaved changes</span><button disabled={busy} onClick={discard}>Discard changes</button></>}</div>

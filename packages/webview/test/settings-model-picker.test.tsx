@@ -168,3 +168,26 @@ describe('ModelPicker', () => {
     expect(p.onChange).not.toHaveBeenCalled();
   });
 });
+
+describe('ModelPicker Copilot catalog', () => {
+  const copilotCatalog = [
+    { id: 'gpt-5', canonical: 'gpt-5', displayName: 'GPT 5', pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 5, credits: { inputPerMillionTokens: 100, outputPerMillionTokens: 500 } } },
+    { id: 'locked-model', canonical: 'locked-model', displayName: 'Locked', unavailable: { code: 'policy_disabled', message: 'Disabled by your organization' } },
+    { id: 'coded-model', canonical: 'coded-model', unavailable: { code: 'not_entitled' } },
+  ];
+  it('lists unavailable entries with their reason and does not offer them in the combobox', () => {
+    render(<ModelPicker {...props({ value: 'gpt-5', catalog: copilotCatalog })} />);
+    const group = screen.getByRole('group', { name: 'Unavailable models' });
+    expect(group.textContent).toContain('Locked');
+    expect(group.textContent).toContain('Disabled by your organization');
+    expect(group.textContent).toContain('not_entitled');
+    expect(group.querySelectorAll('[aria-disabled="true"]')).toHaveLength(2);
+    open();
+    expect(optionTexts().some(text => text.includes('locked-model') || text.includes('Locked'))).toBe(false);
+    expect(optionTexts().some(text => text.includes('gpt-5'))).toBe(true);
+  });
+  it('shows credits beside USD prices for the selected model', () => {
+    render(<ModelPicker {...props({ value: 'gpt-5', catalog: copilotCatalog })} />);
+    expect(screen.getByText('$1.00 / $5.00 per M (100 / 500 credits)')).toBeTruthy();
+  });
+});
