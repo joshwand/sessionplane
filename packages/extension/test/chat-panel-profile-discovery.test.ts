@@ -79,16 +79,17 @@ describe('composer catalog for a profiled session', () => {
     expect(calls.some((c) => c.method === 'models.list')).toBe(false);
   });
 
+  const CREDIT_PRICING = { inputPerMillionTokens: 1, outputPerMillionTokens: 5, credits: { inputPerMillionTokens: 100, outputPerMillionTokens: 500 } };
   it('passes unavailable and credit pricing through to the composer rows', async () => {
     const catalog: ModelCatalogEntry[] = [
-      { id: 'm1', canonical: 'm1', pricing: { credits: 2 } as never },
+      { id: 'm1', canonical: 'm1', pricing: CREDIT_PRICING },
       { id: 'm2', canonical: 'm2', unavailable: { code: 'plan', message: 'Needs Pro' } },
     ];
     const { posted, post } = setup({ discover: async () => ({ catalog, source: 'live' }) });
     await post();
     await waitFor(() => modelMessages(posted).length === 2);
     expect(modelMessages(posted)[1]!.models).toEqual([
-      { value: 'm1', displayName: 'm1', description: 'm1', pricing: { credits: 2 } },
+      { value: 'm1', displayName: 'm1', description: 'm1', pricing: CREDIT_PRICING },
       { value: 'm2', displayName: 'm2', description: 'm2', unavailable: { code: 'plan', message: 'Needs Pro' } },
     ]);
   });
