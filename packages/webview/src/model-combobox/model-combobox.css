@@ -98,6 +98,12 @@
 .model-combobox-option.active .model-combobox-id,
 .model-combobox-option.active .model-combobox-meta { color: inherit; opacity: 0.8; }
 
+.model-combobox-option.unavailable { cursor: default; color: var(--vscode-disabledForeground); }
+.model-combobox-option.unavailable:hover { background: transparent; }
+.model-combobox-option.unavailable .model-combobox-name,
+.model-combobox-option.unavailable .model-combobox-id,
+.model-combobox-option.unavailable .model-combobox-meta { color: var(--vscode-disabledForeground); }
+
 .model-combobox-check { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; }
 .model-combobox-lines { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 0; }
 .model-combobox-line { display: flex; align-items: baseline; gap: 12px; min-width: 0; }

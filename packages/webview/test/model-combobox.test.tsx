@@ -39,6 +39,64 @@ function setup(props: Partial<React.ComponentProps<typeof ModelCombobox>> = {}) 
 }
 const optionTexts = (): string[] => screen.queryAllByRole('option').map(o => o.textContent ?? '');
 
+describe('credits pricing and unavailable models', () => {
+  const blocked: ModelComboboxItem = { id: 'copilot/blocked', displayName: 'Blocked Model', unavailable: { code: 'policy_disabled', message: 'Disabled by your organization' } };
+  const codeOnly: ModelComboboxItem = { id: 'copilot/code-only', displayName: 'Code Only', unavailable: { code: 'not_entitled' } };
+  const withUnavailable: ModelComboboxItem[] = [blocked, codeOnly, { id: 'a/one', displayName: 'One' }, { id: 'a/two', displayName: 'Two' }];
+
+  it('shows credits beside USD prices only when credits are present', () => {
+    expect(formatPricing({ inputPerMillionTokens: 1, outputPerMillionTokens: 5, credits: { inputPerMillionTokens: 100, outputPerMillionTokens: 500 } }))
+      .toBe('$1 / $5 per M (100 / 500 credits)');
+    expect(formatPricing({ inputPerMillionTokens: 1, outputPerMillionTokens: 5 })).toBe('$1 / $5 per M tokens');
+  });
+
+  it('sorts unavailable rows after available ones, keeping relative order', () => {
+    const { rows } = buildRows({ items: withUnavailable, value: '', query: '' });
+    expect(rows.map(r => r.id)).toEqual(['a/one', 'a/two', 'copilot/blocked', 'copilot/code-only']);
+  });
+
+  it('renders the reason, greys the row and marks it aria-disabled', () => {
+    const { open } = setup({ items: withUnavailable, value: '' });
+    open();
+    const options = screen.getAllByRole('option');
+    const row = options.find(o => o.textContent?.includes('Blocked Model'))!;
+    expect(row.getAttribute('aria-disabled')).toBe('true');
+    expect(row.classList.contains('unavailable')).toBe(true);
+    expect(row.textContent).toContain('Disabled by your organization');
+    expect(row.getAttribute('title')).toBe('Disabled by your organization');
+    const codeRow = options.find(o => o.textContent?.includes('Code Only'))!;
+    expect(codeRow.textContent).toContain('not_entitled');
+    expect(options.find(o => o.textContent?.includes('One'))!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('does not select an unavailable row by click', () => {
+    const { open, onSelect } = setup({ items: withUnavailable, value: '' });
+    open();
+    fireEvent.click(screen.getAllByRole('option').find(o => o.textContent?.includes('Blocked Model'))!);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('listbox')).not.toBeNull();
+  });
+
+  it('skips unavailable rows with the arrow keys and ignores Enter on them', () => {
+    const { open, onSelect } = setup({ items: withUnavailable, value: '' });
+    const input = open();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0]![0]).not.toMatch(/^copilot\//);
+  });
+
+  it('ignores Enter when only unavailable rows match', () => {
+    const { open, onSelect } = setup({ items: withUnavailable, value: '' });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'blocked' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
 describe('pure helpers', () => {
   it('formats context length compactly', () => {
     expect(formatContextLength(200_000)).toBe('200K');
