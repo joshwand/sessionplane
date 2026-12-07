@@ -6,6 +6,7 @@ import {
   isHttpUrl,
   isValidContextLength,
   parseModelPricing,
+  parseModelUnavailable,
   modelIdFor,
   validateProfile,
   withCatalogOverrides,
@@ -89,11 +90,13 @@ function stringArray(value: unknown): string[] | undefined {
 }
 
 /** Optional catalog metadata, keeping only the valid fields; a malformed field is omitted, not rejected. */
-export function catalogMetadata(item: ProfileRecord): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
+export function catalogMetadata(item: ProfileRecord): Pick<ModelCatalogEntry, 'contextLength' | 'pricing' | 'unavailable'> {
   const pricing = parseModelPricing(item.pricing);
+  const unavailable = parseModelUnavailable(item.unavailable);
   return {
     ...(isValidContextLength(item.contextLength) ? { contextLength: item.contextLength } : {}),
     ...(pricing !== undefined ? { pricing } : {}),
+    ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
 

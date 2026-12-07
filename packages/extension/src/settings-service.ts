@@ -63,7 +63,7 @@ function mergeFields(lower: RecordValue, higher: RecordValue): RecordValue {
   for (const [key, value] of Object.entries(higher)) result[key] = record(result[key]) && record(value) ? mergeFields(record(result[key])!, record(value)!) : value;
   return result;
 }
-/** Drops contextLength and pricing from each record when they are malformed, keeping the entry itself. */
+/** Drops contextLength, pricing and unavailable from each record when they are malformed, keeping the entry itself. */
 function withValidCatalogMetadata(items: readonly unknown[]): unknown[] {
   return items.map(item => {
     const entry = record(item);
@@ -71,6 +71,7 @@ function withValidCatalogMetadata(items: readonly unknown[]): unknown[] {
     const rest: RecordValue = { ...entry };
     delete rest.contextLength;
     delete rest.pricing;
+    delete rest.unavailable;
     return { ...rest, ...catalogMetadata(entry) };
   });
 }

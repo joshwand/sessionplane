@@ -158,6 +158,33 @@ describe("resolveProfilePreferences", () => {
     ]);
   });
 
+  it("keeps a valid unavailable marker on a catalog entry and drops a malformed one", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "gateway",
+        providerProfiles: {
+          gateway: {
+            displayName: "Gateway",
+            baseUrl: "https://gateway.example/v1",
+            harnesses: ["codex"],
+            credentialEnvVar: "GATEWAY_KEY",
+            catalog: [
+              { id: "a", canonical: "a", unavailable: { code: "policy", message: "Disabled by admin" } },
+              { id: "b", canonical: "b", unavailable: { code: "" } },
+            ],
+            primaryModel: "a",
+            subagentModel: "a",
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile?.catalog).toEqual([
+      { id: "a", canonical: "a", unavailable: { code: "policy", message: "Disabled by admin" } },
+      { id: "b", canonical: "b" },
+    ]);
+  });
+
   it("accepts a custom noAuth profile with no credentialEnvVar", () => {
     const result = resolve(
       {
