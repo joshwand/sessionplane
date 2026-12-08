@@ -2,7 +2,7 @@
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
 import type { Attachment, CodexNativeInput, TurnTokenEstimate } from './attachments.js';
-import type { ModelCatalogEntry, ModelPricing, ProviderProfile } from './providers.js';
+import type { ModelCatalogEntry, ModelPricing, ModelUnavailable, ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
   ChainSummary,
@@ -450,7 +450,7 @@ export interface RpcRequestMap {
    */
   'models.list': {
     params: { sessionId?: string; provider?: AgentProvider; refresh?: boolean };
-    result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+    result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing; unavailable?: ModelUnavailable }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
   };
   /**
    * Sets or clears the GitHub credential for Copilot inference. Source `vscode`:

@@ -36,6 +36,8 @@ import { z } from 'zod';
 import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
+import { createCopilotDiscoveryAdapter } from './discovery/copilot.js';
+import { CopilotUsageStore, copilotUsageStorePath } from './copilot-usage-store.js';
 
 import { missingCwdMessage, resolveResumeCwd } from './resume-cwd.js';
 import { validateEnvironment, type CopilotCredentialErrorData, type ModelShortlistKey } from '@sessionplane/protocol';
@@ -49,7 +51,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@sessionplane/protocol';
-import { COPILOT_PROXY_TRANSPORT, isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@sessionplane/protocol';
+import { COPILOT_PROXY_TRANSPORT, USD_PER_CREDIT, isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@sessionplane/protocol';
 
 import type {
   AgentProvider,
@@ -224,7 +226,9 @@ export interface ForkFn {
 
 const discoveryProfileSchema = z.object({
   id: z.string().trim().min(1), displayName: z.string(),
-  baseUrl: z.string().url().refine((url) => /^https?:/.test(url)),
+  // The copilot-proxy transport has no endpoint of its own, so only it may leave this empty.
+  baseUrl: z.union([z.literal(''), z.string().url().refine((url) => /^https?:/.test(url))]),
+  transport: z.literal(COPILOT_PROXY_TRANSPORT).optional(),
   harnessBaseUrl: z.object({ claude: z.string().url().optional(), codex: z.string().url().optional() }).optional(),
   harnesses: z.array(z.enum(['claude', 'codex'])).min(1),
   credentialEnvVar: z.string().optional(), env: z.record(z.string()).optional(),
@@ -233,7 +237,7 @@ const discoveryProfileSchema = z.object({
   catalog: z.array(z.object({ id: z.string().min(1), canonical: z.string().min(1), displayName: z.string().optional(), contextLength: z.number().finite().positive().optional(), pricing: z.object({ inputPerMillionTokens: z.number().finite().nonnegative(), outputPerMillionTokens: z.number().finite().nonnegative() }).optional() })).min(1),
   primaryModel: z.string(), subagentModel: z.string(),
   modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
-});
+}).refine((profile) => profile.baseUrl !== '' || profile.transport === COPILOT_PROXY_TRANSPORT);
 const modelsDiscoverSchema = z.object({ profile: discoveryProfileSchema, credential: z.string().optional(), refresh: z.boolean().optional() });
 const copilotSetCredentialSchema = z.object({
   source: z.enum(['vscode', 'gh']),
@@ -783,6 +787,10 @@ export class DaemonServer {
   /** Present only while the Copilot inference feature flag is on. */
   readonly copilotInference: CopilotInferenceService | undefined;
   private readonly copilotTransport: CopilotTransport;
+  /** Durable per-session Copilot credit and token totals. */
+  private readonly copilotUsage: CopilotUsageStore;
+  /** Sessions whose current run goes through the Copilot proxy; their spend is Copilot credits, not the SDK estimate. */
+  private readonly copilotRunSessions = new Set<string>();
   private readonly resumesInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly taskTreeEnabled: boolean;
   private readonly detachedJobsEnabled: boolean;
@@ -863,6 +871,7 @@ export class DaemonServer {
     if (!options.modelDiscoveryService) {
       this.modelDiscovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
       this.modelDiscovery.registerAdapter(openRouterDiscoveryAdapter);
+      this.modelDiscovery.registerAdapter(createCopilotDiscoveryAdapter(() => this.copilotInference?.client));
     }
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
@@ -925,7 +934,12 @@ export class DaemonServer {
           log: (message) => log('info', message),
         })
       : undefined;
+    this.copilotUsage = new CopilotUsageStore(copilotUsageStorePath(env));
     this.copilotTransport = new CopilotTransport(this.copilotInference, {
+      onUsage: (sessionId, delta) => {
+        this.copilotUsage.add(sessionId, delta);
+        this.publishRunnerFacts(sessionId);
+      },
       userAgent: `SessionPlane/${DAEMON_VERSION}`,
       ...(options.copilotProxyLingerMs !== undefined ? { lingerMs: options.copilotProxyLingerMs } : {}),
       ...(options.createCopilotProxy !== undefined ? { createProxy: options.createCopilotProxy } : {}),
@@ -1213,6 +1227,8 @@ export class DaemonServer {
       // session and its transcript remain readable and must keep showing which
       // profile served them.
       this.forgetPersistedProfileFallback(sessionId);
+      this.copilotUsage.delete(sessionId);
+      this.copilotRunSessions.delete(sessionId);
       this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
@@ -2095,6 +2111,11 @@ export class DaemonServer {
     // Spend is layered here rather than read from the store because no
     // transcript on disk carries it; see costFor.
     const costUsd = this.costFor(session.sessionId);
+    const copilotUsage = this.copilotUsage.get(session.sessionId);
+    if (copilotUsage !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.copilotUsage = copilotUsage;
+    }
     if (costUsd !== undefined) {
       if (merged === session) merged = { ...session };
       merged.costUsd = costUsd;
@@ -2183,6 +2204,9 @@ export class DaemonServer {
 
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
+    await this.copilotUsage.load().catch((error: unknown) => {
+      log('error', `failed to load ${copilotUsageStorePath(this.env)}: ${String(error)}`);
+    });
     await this.restoreModelListStore();
     this.modelShortlists = await loadModelShortlistStore(this.modelShortlistStorePath);
     this.readState = await ReadStateStore.open(readStatePath(this.env));
@@ -3099,7 +3123,7 @@ export class DaemonServer {
         }
         const { credential, refresh } = parsed.data;
         const profile = parsed.data.profile as ProviderProfile;
-        const resolved = profile.noAuth ? undefined : resolveCredential(profile, credential).value;
+        const resolved = profile.noAuth || profile.transport === COPILOT_PROXY_TRANSPORT ? undefined : resolveCredential(profile, credential).value;
         const result = await this.modelDiscovery.resolveCatalogDetailed(profile, resolved, refresh);
         return { catalog: result.profile.catalog, source: result.source, ...(result.error ? { error: result.error } : {}) };
       }
@@ -3595,8 +3619,14 @@ export class DaemonServer {
    */
   private costFor(sessionId: string): number | undefined {
     const cost = this.sessionCost.get(sessionId);
-    if (cost === undefined) return undefined;
-    const total = cost.baseUsd + cost.runUsd;
+    // Runs on the Copilot proxy are billed in credits, so the SDK's estimate
+    // (computed from Anthropic prices) is not recorded for them and the
+    // session's Copilot credits are added here at USD_PER_CREDIT. A session
+    // that moved between profiles then shows one USD floor: SDK cost for the
+    // Anthropic-priced runs plus credit cost for the Copilot runs.
+    const credits = this.copilotUsage.get(sessionId)?.credits ?? 0;
+    if (cost === undefined && credits <= 0) return undefined;
+    const total = (cost === undefined ? 0 : cost.baseUsd + cost.runUsd) + credits * USD_PER_CREDIT;
     if (total <= 0) return undefined;
     const scale = 10 ** COST_DECIMALS;
     return Math.round(total * scale) / scale;
@@ -3802,6 +3832,7 @@ export class DaemonServer {
             copilot: {
               proxyUrl: copilot.context.proxyUrl,
               catalog: copilot.context.catalog,
+              refused: this.copilotInference?.client.refusedModels() ?? [],
               credential: copilot.credential,
             },
           }
@@ -4857,6 +4888,8 @@ export class DaemonServer {
     // its own running total from zero. A previous run's failure is equally
     // finished: the session is being driven again, so the old reason goes.
     this.bankSessionCost(sessionId);
+    if (start.profile?.copilotProxy === true) this.copilotRunSessions.add(sessionId);
+    else this.copilotRunSessions.delete(sessionId);
     this.statusDetail.delete(sessionId);
     this.resumeRefusals.delete(sessionId);
     this.runnerFresh.set(sessionId, start.fresh === true);
@@ -5028,7 +5061,7 @@ export class DaemonServer {
         }
       },
       onCostUsd: (costUsd) => {
-        if (isLive()) this.noteSessionCost(activeSessionId, costUsd);
+        if (isLive() && !this.copilotRunSessions.has(activeSessionId)) this.noteSessionCost(activeSessionId, costUsd);
       },
       onDelta: (channel, textDelta) => {
         // Codex's incremental feed already publishes this text by item ID.
@@ -5639,6 +5672,7 @@ export class DaemonServer {
                 copilot: {
                   proxyUrl: copilotContext.proxyUrl,
                   catalog: copilotContext.catalog,
+                  refused: this.copilotInference?.client.refusedModels() ?? [],
                   credential: copilotCredential,
                 },
               }
@@ -5959,6 +5993,9 @@ export class DaemonServer {
 
   async close(): Promise<void> {
     await this.copilotTransport.dispose();
+    await this.copilotUsage.flush().catch((error: unknown) => {
+      log('error', `failed to flush Copilot usage: ${String(error)}`);
+    });
     this.copilotInference?.dispose();
     const completionDelivery = this.jobCompletionDelivery;
     this.jobCompletionDelivery = undefined;
@@ -6023,6 +6060,7 @@ export class DaemonServer {
     this.runnerContext.clear();
     this.runnerState.clear();
     this.sessionCost.clear();
+    this.copilotRunSessions.clear();
     this.statusDetail.clear();
     this.resumeRefusals.clear();
     this.runnerStatusSince.clear();

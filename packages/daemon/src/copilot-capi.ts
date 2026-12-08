@@ -4,6 +4,8 @@
 
 import { createHash } from 'node:crypto';
 
+import { NANO_AIU_PER_CREDIT, parseModelCreditPricing, type ModelCreditPricing, type ModelUnavailable } from '@sessionplane/protocol';
+
 import { GITHUB_API_VERSION, GITHUB_API_VERSION_HEADER, type CopilotUpstream } from './copilot-proxy.js';
 import type { GitHubCredentialHolder } from './copilot-credential.js';
 
@@ -13,6 +15,10 @@ export const COPILOT_MODELS_PATH = '/models';
 export const MESSAGES_ENDPOINT = '/v1/messages';
 export const CLAUDE_MODEL_ID_PATTERN = /claude/i;
 export const POLICY_STATE_ENABLED = 'enabled';
+export const UNAVAILABLE_CODE_POLICY_DISABLED = 'policy-disabled';
+export const UNAVAILABLE_MESSAGE_POLICY_DISABLED = 'Disabled by your Copilot plan or policy';
+export const UNAVAILABLE_MESSAGE_REFUSED = 'Not available to SessionPlane with this Copilot account';
+export const TOKENS_PER_MILLION = 1e6;
 export const DISCOVERY_TTL_MS = 30 * 60 * 1000;
 export const DISCOVERY_REFRESH_LEAD_MS = 5 * 60 * 1000;
 export const CAPI_REQUEST_TIMEOUT_MS = 15_000;
@@ -39,6 +45,16 @@ export interface CapiModel {
   policyState: string | undefined;
   /** True when the policy state is `enabled` or absent. */
   enabled: boolean;
+  /** Credits per million tokens, from the catalog's `billing.token_prices`. */
+  creditPricing?: ModelCreditPricing;
+  /** Set when the policy disables the model or upstream has refused it. */
+  unavailable?: ModelUnavailable;
+}
+
+/** A model upstream refused, whether or not the catalog lists it. */
+export interface RefusedModel {
+  id: string;
+  unavailable: ModelUnavailable;
 }
 
 export interface CopilotApiClientOptions {
@@ -61,6 +77,8 @@ interface CacheEntry {
   baseUrl: string;
   expiresAt: number;
   catalog?: CapiModel[];
+  /** Models upstream refused for this token, by id, with the refusal code. */
+  refused: Map<string, string>;
   catalogInflight?: Promise<CapiModel[]> | undefined;
   refreshTimer?: ReturnType<typeof setTimeout> | undefined;
 }
@@ -86,6 +104,7 @@ export class CopilotApiClient {
   private readonly unsubscribe: () => void;
   private readonly log: (message: string, fields?: Record<string, unknown>) => void;
   private entry: CacheEntry | undefined;
+  private revision = 0;
   private inflight: { tokenHash: string; promise: Promise<CacheEntry> } | undefined;
 
   constructor(options: CopilotApiClientOptions) {
@@ -105,8 +124,28 @@ export class CopilotApiClient {
   /** Drops the cached discovery and catalog and cancels the background refresh. */
   invalidate(): void {
     if (this.entry?.refreshTimer) clearTimeout(this.entry.refreshTimer);
+    if (this.entry !== undefined) this.revision += 1;
     this.entry = undefined;
     this.inflight = undefined;
+  }
+
+  /** Changes whenever the catalog is refetched, a model is newly refused, or the cache entry is dropped. */
+  catalogRevision(): number {
+    return this.revision;
+  }
+
+  /** Records that upstream refused the model for the cached token; a repeat of the same code changes nothing. */
+  markRefused(modelId: string, code: string): void {
+    const entry = this.entry;
+    if (entry === undefined) return;
+    if (entry.refused.get(modelId) === code) return;
+    entry.refused.set(modelId, code);
+    this.revision += 1;
+  }
+
+  /** Models refused for the cached token, including ones the catalog does not list. */
+  refusedModels(): RefusedModel[] {
+    return [...(this.entry?.refused ?? [])].map(([id, code]) => ({ id, unavailable: refusalOf(code) }));
   }
 
   /** Unsubscribes from the holder and cancels the background refresh. */
@@ -119,6 +158,7 @@ export class CopilotApiClient {
   private invalidateFor(tokenHash: string): void {
     if (this.entry?.tokenHash === tokenHash) {
       if (this.entry.refreshTimer) clearTimeout(this.entry.refreshTimer);
+      this.revision += 1;
       this.entry = undefined;
     }
     if (this.inflight?.tokenHash === tokenHash) this.inflight = undefined;
@@ -128,15 +168,26 @@ export class CopilotApiClient {
     return (await this.ensureEntry()).baseUrl;
   }
 
-  /** Claude models that support the Messages endpoint, with their policy state. */
+  /**
+   * Claude models that support the Messages endpoint, with their policy state,
+   * credit pricing, and any refusal recorded since the entry was created.
+   */
   async getCatalog(): Promise<CapiModel[]> {
     const entry = await this.ensureEntry();
+    const catalog = await this.loadCatalog(entry);
+    return catalog.map((model) => applyRefusal(model, entry.refused.get(model.id)));
+  }
+
+  private async loadCatalog(entry: CacheEntry): Promise<CapiModel[]> {
     if (entry.catalog) return entry.catalog;
     if (!entry.catalogInflight) {
       const token = this.requireToken();
       const promise = this.fetchCatalog(entry.baseUrl, token).then(
         (catalog) => {
-          if (this.entry === entry) entry.catalog = catalog;
+          if (this.entry === entry) {
+            entry.catalog = catalog;
+            this.revision += 1;
+          }
           return catalog;
         },
         (err: unknown) => {
@@ -240,7 +291,8 @@ export class CopilotApiClient {
       if (retried) throw new CopilotApiError('unavailable', 'GitHub token changed during discovery');
       return this.discover(current, hashToken(current), true);
     }
-    const entry: CacheEntry = { tokenHash, baseUrl: api.replace(/\/+$/, ''), expiresAt: this.now() + this.ttlMs };
+    const refused = this.entry?.tokenHash === tokenHash ? this.entry.refused : new Map<string, string>();
+    const entry: CacheEntry = { tokenHash, baseUrl: api.replace(/\/+$/, ''), expiresAt: this.now() + this.ttlMs, refused };
     this.entry = entry;
     this.scheduleRefresh(entry);
     return entry;
@@ -296,6 +348,32 @@ interface RawModel {
   name?: unknown;
   supported_endpoints?: unknown;
   policy?: { state?: unknown };
+  billing?: { token_prices?: unknown };
+}
+
+function refusalOf(code: string): ModelUnavailable {
+  return { code, message: UNAVAILABLE_MESSAGE_REFUSED };
+}
+
+function applyRefusal(model: CapiModel, code: string | undefined): CapiModel {
+  if (code === undefined) return model;
+  return { ...model, enabled: false, unavailable: refusalOf(code) };
+}
+
+const isNonNegativeNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** Credits per million tokens from `billing.token_prices`, or undefined when it is missing or malformed. */
+export function parseTokenPrices(value: unknown): ModelCreditPricing | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { batch_size: batchSize, input_price: input, output_price: output, cache_price: cache } = value as Record<string, unknown>;
+  if (typeof batchSize !== 'number' || !Number.isFinite(batchSize) || batchSize <= 0) return undefined;
+  if (!isNonNegativeNumber(input) || !isNonNegativeNumber(output)) return undefined;
+  const perMillion = (price: number): number => ((price / NANO_AIU_PER_CREDIT) * TOKENS_PER_MILLION) / batchSize;
+  return parseModelCreditPricing({
+    inputPerMillionTokens: perMillion(input),
+    outputPerMillionTokens: perMillion(output),
+    ...(isNonNegativeNumber(cache) ? { cacheReadPerMillionTokens: perMillion(cache) } : {}),
+  });
 }
 
 /** Keeps Claude models whose supported_endpoints include the Messages endpoint. */
@@ -306,11 +384,15 @@ export function parseCatalog(data: readonly unknown[]): CapiModel[] {
     if (typeof m.id !== 'string' || !CLAUDE_MODEL_ID_PATTERN.test(m.id)) continue;
     if (!Array.isArray(m.supported_endpoints) || !m.supported_endpoints.includes(MESSAGES_ENDPOINT)) continue;
     const policyState = typeof m.policy?.state === 'string' ? m.policy.state : undefined;
+    const enabled = policyState === undefined || policyState === POLICY_STATE_ENABLED;
+    const creditPricing = parseTokenPrices(m.billing?.token_prices);
     out.push({
       id: m.id,
       displayName: typeof m.name === 'string' ? m.name : m.id,
       policyState,
-      enabled: policyState === undefined || policyState === POLICY_STATE_ENABLED,
+      enabled,
+      ...(creditPricing !== undefined ? { creditPricing } : {}),
+      ...(enabled ? {} : { unavailable: { code: UNAVAILABLE_CODE_POLICY_DISABLED, message: UNAVAILABLE_MESSAGE_POLICY_DISABLED } }),
     });
   }
   return out;

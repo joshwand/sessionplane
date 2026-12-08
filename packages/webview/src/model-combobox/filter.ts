@@ -1,4 +1,4 @@
-import type { ModelPricing, ModelShortlist } from '@sessionplane/protocol';
+import type { ModelPricing, ModelShortlist, ModelUnavailable } from '@sessionplane/protocol';
 
 /** Neutral model shape shared by every host of the combobox. */
 export interface ModelComboboxItem {
@@ -7,6 +7,8 @@ export interface ModelComboboxItem {
   description?: string;
   contextLength?: number;
   pricing?: ModelPricing;
+  /** Why the model cannot be chosen; the row is listed greyed out and is not selectable. */
+  unavailable?: ModelUnavailable;
   /** An ID the catalog no longer contains; listed with the saved-ID suffix and muted style. */
   saved?: boolean;
 }
@@ -29,6 +31,7 @@ export const FOOTER_ROW_ID = '__model-combobox-footer__';
 const THOUSAND = 1_000;
 const MILLION = 1_000_000;
 const PRICE_MAX_FRACTION_DIGITS = 4;
+const CREDIT_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: PRICE_MAX_FRACTION_DIGITS, useGrouping: false });
 const PRICE_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: PRICE_MAX_FRACTION_DIGITS, useGrouping: false });
 
 /** First occurrence of each ID wins, in catalog order. */
@@ -62,7 +65,26 @@ function formatPrice(dollars: number): string {
 
 /** "$3 / $15 per M tokens" (input / output); a zero price reads "free". */
 export function formatPricing(pricing: ModelPricing): string {
-  return `${formatPrice(pricing.inputPerMillionTokens)} / ${formatPrice(pricing.outputPerMillionTokens)} per M tokens`;
+  const usd = `${formatPrice(pricing.inputPerMillionTokens)} / ${formatPrice(pricing.outputPerMillionTokens)}`;
+  if (pricing.credits === undefined) return `${usd} per M tokens`;
+  return `${usd} per M (${CREDIT_FORMAT.format(pricing.credits.inputPerMillionTokens)} / ${CREDIT_FORMAT.format(pricing.credits.outputPerMillionTokens)} credits)`;
+}
+
+/** True when the row is an item whose model is listed but cannot be chosen. */
+export function isUnavailableRow(row: ComboboxRow): boolean {
+  return row.kind === 'item' && row.item?.unavailable !== undefined;
+}
+
+/** Reason text for an unavailable model: its message, else its code. */
+export function unavailableReason(unavailable: ModelUnavailable): string {
+  return unavailable.message !== undefined && unavailable.message !== '' ? unavailable.message : unavailable.code;
+}
+
+/** Stable partition that moves unavailable item rows after every other row except the footer. */
+function unavailableLast(rows: ComboboxRow[]): ComboboxRow[] {
+  const footer = rows.filter(row => row.kind === 'footer');
+  const rest = rows.filter(row => row.kind !== 'footer');
+  return [...rest.filter(row => !isUnavailableRow(row)), ...rest.filter(isUnavailableRow), ...footer];
 }
 
 /** Case-insensitive substring match over ID and display name. */
@@ -103,16 +125,17 @@ export function buildRows({ items, value, query, emptyOption, shortlistIds }: Bu
       else rows.push(id === value ? { kind: 'item', id, missing: true } : { kind: 'item', id, saved: true });
     }
     rows.push({ kind: 'footer', id: FOOTER_ROW_ID, total: unique.length });
-    return { rows, noOtherMatches: false, firstMatchIndex: 0 };
+    return { rows: unavailableLast(rows), noOtherMatches: false, firstMatchIndex: 0 };
   }
   if (value !== '' && !unique.some(item => item.id === value)) rows.push({ kind: 'item', id: value, missing: true });
   let others = 0;
-  let firstMatchIndex = -1;
   for (const item of unique) {
     if (item.id === value) rows.push({ kind: 'item', id: item.id, item });
-    else if (matchesQuery(item, query)) { if (firstMatchIndex < 0) firstMatchIndex = rows.length; rows.push({ kind: 'item', id: item.id, item }); others += 1; }
+    else if (matchesQuery(item, query)) { rows.push({ kind: 'item', id: item.id, item }); if (item.unavailable === undefined) others += 1; }
   }
-  return { rows, noOtherMatches: query.trim() !== '' && others === 0, firstMatchIndex: Math.max(0, firstMatchIndex) };
+  const sorted = unavailableLast(rows);
+  const firstMatchIndex = sorted.findIndex(row => row.kind === 'item' && row.item !== undefined && row.id !== value && !isUnavailableRow(row));
+  return { rows: sorted, noOtherMatches: query.trim() !== '' && others === 0, firstMatchIndex: Math.max(0, firstMatchIndex) };
 }
 
 /** Shortlist with `modelId` starred (appended, deduped) or unstarred; recents are untouched. */

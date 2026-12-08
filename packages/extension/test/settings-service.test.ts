@@ -382,6 +382,15 @@ describe('visibility and catalog host bridge', () => {
     expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'bad', scope: user, profileId: 'zai', enabled: 'yes', baseline: loaded.baseline } as never)).toMatchObject({ code: 'validation' });
     expect(await b.service.handle({ type: 'saveDefault', requestId: 'repair', scope: user, key: 'claude.fallbackProfiles', value: ['zai'], baseline: loaded.baseline })).toMatchObject({ ok: true });
   });
+  it('discovers the Copilot profile with no credential lookup and passes unavailable entries through', async () => {
+    const b = bridge(); setWorkspaceTrustReader(() => true); b.layers.user!['copilotInference.enabled'] = true;
+    const response = await b.service.loadModels({ type: 'loadModels', requestId: 'copilot', scope: user, profileId: 'github-copilot' });
+    expect(b.reads()).toBe(0);
+    const discover = b.requests.filter(r => r.method === 'models.discover');
+    expect(discover).toHaveLength(1);
+    expect(discover[0]!.params).toEqual({ profile: expect.objectContaining({ id: 'github-copilot', transport: 'copilot-proxy' }) });
+    expect(response).toMatchObject({ type: 'settingsModels', requestId: 'copilot', catalog: [{ id: 'remote' }], source: 'stale' });
+  });
   it('uses only saved profile and host key; returns model state without settings or secrets', async () => {
     const b = bridge();
     const response = await b.service.loadModels({ type: 'loadModels', requestId: 'models', scope: user, profileId: 'openrouter', refresh: true, profile: { baseUrl: 'https://attacker.test' } } as never);

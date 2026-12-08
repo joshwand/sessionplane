@@ -17,6 +17,8 @@ import {
   permissionPickerTitle,
   readCostUsd,
   spendText,
+  readCopilotUsage,
+  creditsText,
 } from '../src/ComposerToolbar.js';
 import type { ComposerProfileOption, ModelChoice } from '../src/bridge.js';
 
@@ -636,6 +638,46 @@ describe('ComposerToolbar: spend readout', () => {
     expect(spendText(0.004321)).toBe('$0.00+');
     expect(spendText(12.5)).toBe('$12.50+');
     expect(spendText(1234.567)).toBe('$1234.57+');
+  });
+});
+
+describe('ComposerToolbar: Copilot credits readout', () => {
+  const usage = { credits: 3.84, requests: 7, inputTokens: 12_000, outputTokens: 3_400, cacheReadTokens: 50_000, cacheCreationTokens: 800 };
+
+  it('renders no credits chip without copilotUsage', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, costUsd: 0.04 } as Session });
+    expect(container.querySelector('.credits-meter')).toBeNull();
+    expect(container.querySelector('.toolbar-readouts')?.textContent).not.toContain('credits');
+  });
+
+  it('shows credits after the spend chip with a tooltip listing requests and tokens', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, costUsd: 0.04, copilotUsage: usage } as Session });
+    expect(container.querySelector('.spend-meter')?.textContent).toBe('$0.04+');
+    const chip = container.querySelector('.credits-meter');
+    expect(chip?.textContent).toBe(' · 3.8 credits');
+    const title = chip?.getAttribute('title') ?? '';
+    expect(title).toContain('Requests: 7');
+    expect(title).toContain('Input tokens: 12,000');
+    expect(title).toContain('Output tokens: 3,400');
+    expect(title).toContain('Cache-read tokens: 50,000');
+    expect(title).toContain('Cache-creation tokens: 800');
+  });
+
+  it('shows credits alone when there is no dollar spend', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, copilotUsage: usage } as Session });
+    expect(container.querySelector('.credits-meter')?.textContent).toBe('3.8 credits');
+  });
+
+  it('rounds to one decimal under 100 credits and to integers above', () => {
+    expect(creditsText(3.84)).toBe('3.8 credits');
+    expect(creditsText(99.94)).toBe('99.9 credits');
+    expect(creditsText(100.4)).toBe('100 credits');
+    expect(creditsText(1234.56)).toBe('1235 credits');
+  });
+
+  it('reads malformed usage as absent', () => {
+    expect(readCopilotUsage({ ...baseSession, copilotUsage: { credits: 'x' } } as unknown as Session)).toBeUndefined();
+    expect(readCopilotUsage(baseSession)).toBeUndefined();
   });
 });
 

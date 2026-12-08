@@ -35,7 +35,7 @@ import {
   type ProviderProfile,
 } from '@sessionplane/protocol';
 
-import type { CapiModel } from './copilot-capi.js';
+import type { CapiModel, RefusedModel } from './copilot-capi.js';
 import { copilotModelEnv } from './copilot-transport.js';
 
 /**
@@ -54,6 +54,8 @@ export interface CopilotProxyLaunch {
   /** Per-session credential from the proxy. */
   credential: string;
   catalog: readonly CapiModel[];
+  /** Models the Copilot API has refused this session; slot overrides naming them fall back. */
+  refused?: readonly RefusedModel[];
 }
 
 export interface ResolveProfileInput {
@@ -93,6 +95,8 @@ export interface ResolvedProfile {
    * comment for why it is not an environment variable.
    */
   subagentModel: string | undefined;
+  /** True when the run goes through the Copilot proxy, so its spend comes from Copilot credits. */
+  copilotProxy?: true;
   credentialSource: CredentialSource;
 }
 
@@ -156,9 +160,9 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
     env['ANTHROPIC_BASE_URL'] = input.copilot.proxyUrl;
     env['ANTHROPIC_AUTH_TOKEN'] = input.copilot.credential;
     env['ANTHROPIC_API_KEY'] = '';
-    Object.assign(env, copilotModelEnv(input.copilot.catalog, profile.slotModels, primaryModel));
+    Object.assign(env, copilotModelEnv(input.copilot.catalog, profile.slotModels, primaryModel, undefined, input.copilot.refused));
     if (subagentModel !== undefined) env['CLAUDE_CODE_SUBAGENT_MODEL'] = subagentModel;
-    return { env, configOverrides, primaryModel, subagentModel, credentialSource: 'none' };
+    return { env, configOverrides, primaryModel, subagentModel, credentialSource: 'none', copilotProxy: true };
   }
 
   if (harness === 'claude') {
