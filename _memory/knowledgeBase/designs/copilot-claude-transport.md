@@ -265,7 +265,7 @@ as listed in sections 8 and 9.
 
 ### Implementation (TASK-159.5, catalog and credit usage)
 
-On the TASK-159.5 integration branch, not yet merged into the feature branch.
+On the feature branch.
 
 - Catalog: `CopilotApiClient.parseCatalog` keeps `creditPricing` from `/models`
   `billing.token_prices` (nano-AIU per `batch_size` tokens) and marks disabled models

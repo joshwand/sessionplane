@@ -1,11 +1,11 @@
 ---
 id: TASK-159.5
 title: Copilot model catalog and credit usage for Claude profiles
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-08T14:56:01Z'
+updated_date: '2026-12-08T15:11:25Z'
 labels:
   - copilot
   - models
@@ -25,19 +25,19 @@ Copilot enables a per-account subset of Claude models (some disabled by policy o
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The model picker for a Copilot profile lists the models CAPI reports as enabled for Messages
-- [ ] #2 Disabled models are hidden or marked with the reason CAPI gives
-- [ ] #3 Per-session Copilot credit usage captured by the proxy is shown in the UI, in units the design confirms
-- [ ] #4 Slot default models for a Copilot profile are chosen from the enabled catalog
-- [ ] #5 ModelPricing for Copilot models is filled in USD converted from credits at 0.01 USD per credit (1e9 nano-AIU per credit), with credits shown beside it
-- [ ] #6 Models refused with model_not_available_for_integrator are marked unavailable in the daemon catalog cache and in the picker
-- [ ] #7 A models.discover adapter serves the Copilot preset, and a protocol field carries per-session Copilot usage; disabled models either get a disabled field on ModelChoice or are hidden with that choice stated
+- [x] #1 The model picker for a Copilot profile lists the models CAPI reports as enabled for Messages
+- [x] #2 Disabled models are hidden or marked with the reason CAPI gives
+- [x] #3 Per-session Copilot credit usage captured by the proxy is shown in the UI, in units the design confirms
+- [x] #4 Slot default models for a Copilot profile are chosen from the enabled catalog
+- [x] #5 ModelPricing for Copilot models is filled in USD converted from credits at 0.01 USD per credit (1e9 nano-AIU per credit), with credits shown beside it
+- [x] #6 Models refused with model_not_available_for_integrator are marked unavailable in the daemon catalog cache and in the picker
+- [x] #7 A models.discover adapter serves the Copilot preset, and a protocol field carries per-session Copilot usage; disabled models either get a disabled field on ModelChoice or are hidden with that choice stated
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -76,6 +76,8 @@ Revised decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30, after the /models probe
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Live check in an isolated VS Code on macOS (VSIX from task-159.5-integration, VS Code GitHub sign-in, individual plan). User checked the picker, credits display and settings screen and reported it looks good. Orchestrator artifact checks: copilot-usage.json in the isolated daemon state dir holds one session with 1 request, 10 input, 66 output and 20338 cache-creation tokens and 2.57625 credits, which equals the /models Haiku 4.5 prices exactly (10x100 + 66x500 + 20338x125 credits per million; cache write at 1.25x input); no GitHub token strings in the state dir. Not evidenced: the daemon log shows a single daemon start (14:46:39Z) before the turn and none after, so the usage-survives-restart check was not exercised live (covered by the server-level restart test only); no model refusal was logged, so integrator-refusal marking is covered by unit tests only.
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Settings picker now greys unavailable models in place like the composer (cdfad95, merged into task-159.5-integration). Orchestrator full run on the integration branch after that merge: protocol 99, session-view 75, transcript 259, webview 1217, daemon 1539 passed and 5 skipped, extension 818; typecheck clean; no failures. User approved merging into feature/task-159-copilot-inference and closing; the merge command was blocked by the executor's permission check, so the merge is pending.
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. User approved; merged task-159.5-integration into feature/task-159-copilot-inference as 607e6e8 (same tree as the tested integration head). Feature-branch run: protocol 99, session-view 75, transcript 259, daemon 1539 passed and 5 skipped, extension 818, typecheck clean; webview had 1 failure in settings-defaults.test.tsx ("saves only the edited setting", expected false to be true) that passed 3 times alone and in a full webview rerun (1217 passed); not diagnosed. Criterion 6 is checked on unit and server-level tests only; no live refusal was triggered. Memory reconciled on main: copilot-claude-transport.md (Implementation TASK-159.5 section, usage capture, errors, catalog canonical names) and systemArchitecture.md; GitHub Copilot reference doc has the /models billing findings.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -91,3 +93,9 @@ starting: research and plan (Opus planning agent) against copilot-claude-transpo
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] Copilot profiles now use the account's real Claude model list: models.discover is served from CAPI /models with prices from billing.token_prices (credits per million tokens, shown with USD at $0.01 per credit); policy-disabled models and models refused with model_not_available_for_integrator are shown greyed and unselectable with a reason in the composer and settings pickers; slot settings choose from enabled models with a logged fallback for unavailable overrides. The proxy reports per-response usage, which the daemon persists across restarts (copilot-usage.json) and publishes as Session.copilotUsage; Copilot run spend is credits x $0.01 instead of the SDK's Anthropic-price estimate, with credits shown beside the spend chip. Verified by unit and server tests, a full workspace run, and a live macOS VS Code check (picker, credits and settings confirmed by the user; usage file matched the listed Haiku 4.5 prices exactly). Not verified live: usage surviving a daemon restart and integrator-refusal marking (tests only). Follow-ups: usage is not migrated if a session ID changes mid-run; two undiagnosed one-off test flakes (daemon model-shortlist temp-dir cleanup, webview settings-defaults). Work is on feature/task-159-copilot-inference, not main.
+<!-- SECTION:FINAL_SUMMARY:END -->
