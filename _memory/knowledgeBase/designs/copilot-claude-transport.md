@@ -45,7 +45,8 @@ Shared decisions:
 - **Units.** Both report Copilot cost in GitHub AI credits. GitHub's published
   pricing values one credit at $0.01 and 1e9 nano-AIU at one credit [V], so a
   credit price per million tokens converts exactly to the USD `ModelPricing` field.
-  TASK-159.5 fills `ModelPricing` that way and shows credits beside it. TASK-160.10
+  TASK-159.5 fills `ModelPricing` that way from `/models` `billing.token_prices` and
+  shows credits beside it. TASK-160.10
   left `ModelPricing` empty before the rate was confirmed; that choice can now be
   revisited.
 - **Status vocabulary.** Availability uses the same states as TASK-160's
@@ -244,8 +245,8 @@ count_tokens locally (see count_tokens below, TASK-159.7).
 
 ### Implementation (TASK-159.4, extension)
 
-`COPILOT_INFERENCE_PRESET` (protocol package) is in `PROVIDER_PRESETS`; its catalog holds only
-Haiku 4.5 until TASK-159.5 supplies the live catalog. `activePresets` in the extension offers
+`COPILOT_INFERENCE_PRESET` (protocol package) is in `PROVIDER_PRESETS`; its shipped catalog
+holds only Haiku 4.5; the live catalog comes from the discovery adapter (TASK-159.5). `activePresets` in the extension offers
 it only when `sessionplane.copilotInference.enabled` is on and the workspace is trusted;
 otherwise it is absent from the picker, and resuming a session bound to it reports the
 disabled or untrusted repair message (`missingCopilotProfileRepair`) instead of a missing
@@ -259,8 +260,43 @@ it needs a prior acceptance and a silent session. The token is pushed again sile
 after the notice is accepted. Deviations: the daemon flag is applied at daemon spawn, so
 turning the setting on needs "SessionPlane: Restart Daemon" (the repair message says so);
 the sign-in command is an addition. Slot models (`opus`, `sonnet`, `haiku`, `smallFast`)
-are saved as a preset override and edited in the settings screen. Per-account pinning and
-disabled-model display remain as listed in sections 8 and 9.
+are saved as a preset override and edited in the settings screen. Per-account pinning remains
+as listed in sections 8 and 9.
+
+### Implementation (TASK-159.5, catalog and credit usage)
+
+On the TASK-159.5 integration branch, not yet merged into the feature branch.
+
+- Catalog: `CopilotApiClient.parseCatalog` keeps `creditPricing` from `/models`
+  `billing.token_prices` (nano-AIU per `batch_size` tokens) and marks disabled models
+  `unavailable: { code: 'policy-disabled', message: 'Disabled by your Copilot plan or policy' }`.
+  `daemon/src/discovery/copilot.ts` (`createCopilotDiscoveryAdapter`) serves `models.discover`
+  for the `copilot-proxy` transport without a credential: dashed IDs, `pricingFromCredits`
+  (USD at $0.01 per credit plus the credit prices), enabled models first, then unavailable
+  ones. Disabled and refused models are shown greyed and unselectable in the composer
+  picker; the settings screen lists them in a separate "Unavailable models" group.
+- Refusals: a 400 `model_not_available_for_integrator` fires the proxy's `onModelRefused`,
+  and the client records the model on its token-hash cache entry (cleared with that entry,
+  so on token change, 401/403 or daemon restart). Refused models come back from
+  `getCatalog` marked "Not available to SessionPlane with this Copilot account", and
+  `refusedModels()` adds those absent from `/models`. `catalogRevision()` feeds the
+  adapter's `cacheScope`, so the discovery service's 10-minute cache refetches after a
+  token change or refusal.
+- Slots: `copilotModelEnv` replaces an override naming a disabled or refused model with the
+  first enabled model of that family and logs it. The settings screen offers each slot as
+  enabled models, Default or Other (custom ID).
+- Usage: the proxy reports a delta per successful response through `onUsage`; the server
+  adds it to `CopilotUsageStore` (`daemon/src/copilot-usage-store.ts`, `copilot-usage.json` in
+  the daemon state dir, debounced atomic writes, flushed on close, entry deleted when the
+  session is removed) and publishes `Session.copilotUsage`. Totals survive daemon restarts.
+- Spend: for runs on the `copilot-proxy` transport the server ignores the SDK's `costUsd`
+  (an estimate at Anthropic prices) and `costFor` adds credits x $0.01, so a session that
+  switched profiles shows one USD floor. The webview shows credits beside the spend chip in
+  the composer and session header, with requests and token counts in the tooltip.
+- Deviations: canonical names for discovered Copilot models are profile-scoped
+  (`github-copilot:<id>`) rather than the dotted CAPI IDs, which is harmless while the
+  profile is excluded from fallback. Usage keyed by session ID is not migrated if a
+  session's ID changes mid-run.
 
 Repair-message mapping in `pushCredential` and `prepareLaunch`: a rejected interactive
 `getSession` (the user cancelled VS Code's consent prompt, which rejects rather than
@@ -433,8 +469,8 @@ non-streaming body and, for streams, in the final `message_delta` event [V]. The
 proxy reads `total_nano_aiu` from there and adds it to an in-memory per-session
 total keyed by the session ID from the credential map. The body still reaches the
 SDK unchanged; the SDK ignores unknown fields. 1e9 nano-AIU is one GitHub AI credit,
-and GitHub's published pricing values a credit at $0.01 [V]. Surfacing the total is
-TASK-159.5.
+and GitHub's published pricing values a credit at $0.01 [V]. TASK-159.5 surfaces and
+persists the total (see "Implementation (TASK-159.5, catalog and credit usage)").
 
 
 ## 3. GitHub token source and lifetime
@@ -507,9 +543,9 @@ therefore event-driven:
   token is held, or when discovery reports `signed-out` or `no-copilot`. The error
   names the repair step instead of starting a turn that will fail.
 - Model catalog: the preset's catalog comes from CAPI through a `models.discover`
-  adapter (TASK-159.5). Canonical names are the dotted CAPI IDs, which already match
-  `CANONICAL_MODELS.claudeHaiku45` and the dotted style used elsewhere, so fallback
-  translation between this profile and the Anthropic preset works.
+  adapter (TASK-159.5). Discovered entries get profile-scoped canonical names; the shipped
+  Haiku 4.5 entry keeps `CANONICAL_MODELS.claudeHaiku45`. Fallback translation is not needed
+  while the profile is excluded from fallback chains.
 - **Default models come from the catalog, through the SDK environment.** Claude
   Code's built-in default IDs fail on CAPI: `claude-sonnet-4-5` is
   `model_not_supported`, `claude-sonnet-4-6` is `model_deprecated`,
@@ -544,8 +580,9 @@ therefore event-driven:
   SessionPlane will not send an integration ID it does not own (section 5), so those
   models are unavailable. If CAPI's `/models` lists them as enabled, the catalog
   adapter cannot tell them apart in advance; a 400 with that code marks the model
-  unavailable in the daemon's catalog cache for the rest of the daemon run, and the
-  picker shows it as "not available to third-party clients" (TASK-159.5) [A].
+  unavailable on the client's token-hash cache entry, and the picker shows it as "Not
+  available to SessionPlane with this Copilot account" (TASK-159.5) [V: `/models` omits
+  `claude-opus-4-5`, which answers 400 with that code].
 - The Copilot profile is excluded from quota fallback chains in the first version:
   Copilot quota errors are unclassified [A].
 
