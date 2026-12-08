@@ -175,19 +175,22 @@ describe('ModelPicker Copilot catalog', () => {
     { id: 'locked-model', canonical: 'locked-model', displayName: 'Locked', unavailable: { code: 'policy_disabled', message: 'Disabled by your organization' } },
     { id: 'coded-model', canonical: 'coded-model', unavailable: { code: 'not_entitled' } },
   ];
-  it('lists unavailable entries with their reason and does not offer them in the combobox', () => {
-    render(<ModelPicker {...props({ value: 'gpt-5', catalog: copilotCatalog })} />);
-    const group = screen.getByRole('group', { name: 'Unavailable models' });
-    expect(group.textContent).toContain('Locked');
-    expect(group.textContent).toContain('Disabled by your organization');
-    expect(group.textContent).toContain('not_entitled');
-    expect(group.querySelectorAll('[aria-disabled="true"]')).toHaveLength(2);
+  it('shows unavailable entries greyed in the combobox with their reason and does not select them', () => {
+    const p = props({ value: 'gpt-5', catalog: copilotCatalog });
+    render(<ModelPicker {...p} />);
+    expect(screen.queryByRole('group', { name: 'Unavailable models' })).toBeNull();
     open();
-    expect(optionTexts().some(text => text.includes('locked-model') || text.includes('Locked'))).toBe(false);
-    expect(optionTexts().some(text => text.includes('gpt-5'))).toBe(true);
+    const locked = screen.getAllByRole('option').find(option => option.textContent?.includes('Locked'));
+    const coded = screen.getAllByRole('option').find(option => option.textContent?.includes('not_entitled'));
+    expect(locked?.getAttribute('aria-disabled')).toBe('true');
+    expect(locked?.textContent).toContain('Disabled by your organization');
+    expect(coded?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(locked as HTMLElement);
+    expect(p.onChange).not.toHaveBeenCalled();
   });
-  it('shows credits beside USD prices for the selected model', () => {
-    render(<ModelPicker {...props({ value: 'gpt-5', catalog: copilotCatalog })} />);
-    expect(screen.getByText('$1.00 / $5.00 per M (100 / 500 credits)')).toBeTruthy();
+  it('shows credits beside USD prices in the option row', () => {
+    render(<ModelPicker {...props({ value: 'vendor/alpha', catalog: copilotCatalog })} />);
+    open();
+    expect(optionTexts().some(text => text.includes('$1 / $5 per M') && text.includes('100 / 500 credits'))).toBe(true);
   });
 });

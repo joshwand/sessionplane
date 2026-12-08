@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry, ModelPricing } from '@sessionplane/protocol';
+import type { CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry } from '@sessionplane/protocol';
 
 import { ModelCombobox, type ModelComboboxItem } from '../ModelCombobox.js';
 
@@ -34,34 +34,13 @@ const errorLabels: Record<CatalogDiscoveryError, string> = {
 const MISSING_LABEL = 'saved/manual ID';
 const SAVED_LABEL = 'saved ID';
 
-const UNAVAILABLE_HEADING = 'Unavailable models';
-const UNAVAILABLE_FALLBACK_PREFIX = 'Unavailable';
-
-function formatUsd(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
-
-function formatCredits(value: number): string {
-  return String(Number(value.toFixed(2)));
-}
-
-/** USD prices per million tokens, with the credit prices beside them when the entry has them. */
-export function formatModelPricing(pricing: ModelPricing): string {
-  const usd = `${formatUsd(pricing.inputPerMillionTokens)} / ${formatUsd(pricing.outputPerMillionTokens)} per M`;
-  const credits = pricing.credits;
-  return credits === undefined ? usd : `${usd} (${formatCredits(credits.inputPerMillionTokens)} / ${formatCredits(credits.outputPerMillionTokens)} credits)`;
-}
-
-function unavailableReason(entry: ModelCatalogEntry): string {
-  return entry.unavailable?.message ?? `${UNAVAILABLE_FALLBACK_PREFIX}: ${entry.unavailable?.code ?? ''}`;
-}
-
 function toItem(entry: ModelCatalogEntry): ModelComboboxItem {
   return {
     id: entry.id,
     ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}),
     ...(entry.contextLength !== undefined ? { contextLength: entry.contextLength } : {}),
     ...(entry.pricing !== undefined ? { pricing: entry.pricing } : {}),
+    ...(entry.unavailable !== undefined ? { unavailable: entry.unavailable } : {}),
   };
 }
 
@@ -70,10 +49,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const id = useId();
   const [manual, setManual] = useState(props.value);
   useEffect(() => { setManual(props.value); }, [props.value]);
-  const allEntries = useMemo(() => [...new Map(props.catalog.map(entry => [entry.id, entry])).values()], [props.catalog]);
-  const entries = useMemo(() => allEntries.filter(entry => entry.unavailable === undefined), [allEntries]);
-  const unavailableEntries = useMemo(() => allEntries.filter(entry => entry.unavailable !== undefined), [allEntries]);
-  const selectedPricing = entries.find(entry => entry.id === props.value)?.pricing;
+  const entries = useMemo(() => [...new Map(props.catalog.map(entry => [entry.id, entry])).values()], [props.catalog]);
   const items = useMemo(() => {
     const starredIds = [...new Set(props.starred ?? [])];
     const byId = new Map(entries.map(entry => [entry.id, entry]));
@@ -98,13 +74,6 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
       {props.error ? `${errorLabels[props.error]} ` : ''}
       Enter a model ID manually if needed.
     </p>
-    {selectedPricing?.credits !== undefined && <p className="muted model-pricing">{formatModelPricing(selectedPricing)}</p>}
-    {unavailableEntries.length > 0 && <div className="model-unavailable" role="group" aria-label={UNAVAILABLE_HEADING}>
-      <p className="muted">{UNAVAILABLE_HEADING}</p>
-      <ul>{unavailableEntries.map(entry => <li key={entry.id} aria-disabled="true" className="muted model-unavailable-item" style={{ opacity: 0.6 }}>
-        {entry.displayName ?? entry.id}{entry.pricing !== undefined ? ` - ${formatModelPricing(entry.pricing)}` : ''} - {unavailableReason(entry)}
-      </li>)}</ul>
-    </div>}
     <label htmlFor={`${id}-manual`}>Manual {props.label.toLowerCase()} ID</label>
     <input id={`${id}-manual`} value={manual} disabled={props.disabled} onChange={event => setManual(event.target.value)} onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); if (canApply) choose(manualId); }
