@@ -54,7 +54,13 @@ The `github-copilot` profile keeps the Claude agent (its tools, transcripts and 
 
 The token stays in the daemon's memory. It is not written to disk, to settings, or to the Claude process's environment; Claude only sees a loopback address and a per-session credential that stops working when the session ends.
 
-**Models.** Claude Code's built-in default model names do not all exist on Copilot, so each Claude Code model slot is set from the Copilot model list: Opus, Sonnet and Haiku default to the first enabled model of that family. In SessionPlane Settings, open the GitHub Copilot profile to choose a different model for any slot. Background requests (titles, summaries) use the Haiku model, or the primary model when no Haiku model is enabled. Models that Copilot only offers to registered integrators are not available.
+**Models.** Claude Code's built-in default model names do not all exist on Copilot, so each Claude Code model slot is set from the Copilot model list. The model pickers (in the composer and on the settings screen) list the Claude models Copilot reports for your account. Models that your plan or policy disables appear greyed out with "Disabled by your Copilot plan or policy" and cannot be chosen. Models that Copilot only offers to registered integrators are refused with `model_not_available_for_integrator`; SessionPlane greys out such a model after its first refusal, until your GitHub token changes or the daemon restarts.
+
+**Model slots.** The settings screen offers each slot (Opus, Sonnet, Haiku and background) as a choice of the enabled models, Default (the first enabled model of that family) or Other (a custom model ID). Background requests (titles, summaries) use the background slot. If a saved slot names a model that is disabled or refused, the daemon uses the first enabled model of that family instead and logs the substitution.
+
+**Prices.** Prices come from Copilot's model list, in GitHub AI Credits per million tokens, and are shown with the USD equivalent at $0.01 per credit, for example "$1 / $5 per M (100 / 500 credits)" for input and output. Cache writes are billed at 1.25 times the input price.
+
+**Session spend.** For turns on this profile, SessionPlane shows Copilot credits beside the spend chip in the composer and the session header; the tooltip gives the request and token counts. The USD figure is credits x $0.01, not Claude Code's estimate at Anthropic prices. A session that switched profiles shows the sum across profiles. The daemon saves the credit totals, so they survive daemon restarts.
 
 **When something is wrong.** SessionPlane checks before a session starts and tells you what to do instead of starting a turn that would fail:
 
