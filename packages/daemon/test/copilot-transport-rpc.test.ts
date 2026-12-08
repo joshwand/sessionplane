@@ -96,8 +96,10 @@ let runners: FakeRunner[];
 let call: (method: string, params?: unknown) => Promise<any>;
 let socket: WebSocket;
 
-async function boot(flag: boolean): Promise<void> {
-  root = mkdtempSync(join(tmpdir(), 'sessionplane-copilot-transport-'));
+let proxyOptions: CopilotProxyOptions | undefined;
+
+async function boot(flag: boolean, existingRoot?: string): Promise<void> {
+  root = existingRoot ?? mkdtempSync(join(tmpdir(), 'sessionplane-copilot-transport-'));
   runners = [];
   proxy = undefined;
   userStatus = 200;
@@ -108,7 +110,8 @@ async function boot(flag: boolean): Promise<void> {
       copilotInferenceEnabled: flag,
       copilotInferenceOptions: { clientOptions: { fetchFn: fakeFetch } },
       copilotProxyLingerMs: LINGER_MS,
-      createCopilotProxy: (_options: CopilotProxyOptions) => {
+      createCopilotProxy: (options: CopilotProxyOptions) => {
+        proxyOptions = options;
         let n = 0;
         const p: RecordingProxy = {
           live: new Map(),
@@ -329,5 +332,57 @@ describe('quota fallback exclusion', () => {
     await vi.waitFor(() => expect(runners).toHaveLength(2));
     expect(runners[1]?.startedWith?.profile?.env['ANTHROPIC_BASE_URL']).toBe('https://secondary.example');
     expect(proxy).toBeUndefined();
+  });
+});
+
+describe('catalog discovery and credit usage', () => {
+  const DELTA = { credits: 12, requests: 1, inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheCreationTokens: 0 };
+
+  async function listed(sessionId: string): Promise<any> {
+    const sessions = await call('sessions.list', {});
+    return sessions.find((s: any) => s.sessionId === sessionId);
+  }
+
+  beforeEach(async () => {
+    await boot(true);
+    await signIn();
+  });
+
+  it('models.discover returns the Copilot catalog without a credential', async () => {
+    const result = await call('models.discover', { profile: COPILOT });
+    expect(result.error).toBeUndefined();
+    expect(result.catalog.map((m: any) => m.id)).toEqual(expect.arrayContaining(['claude-sonnet-5-5', 'claude-haiku-4-5']));
+  });
+
+  it('shows credit usage and a USD cost of credits x $0.01, ignoring the SDK estimate', async () => {
+    const { session } = await call('sessions.create', { cwd: root, profile: COPILOT });
+    runners[0]?.events.onCostUsd?.(9.99);
+    proxyOptions?.onUsage?.(session.sessionId, DELTA);
+    await vi.waitFor(async () => expect((await listed(session.sessionId))?.copilotUsage?.credits).toBe(12));
+    const summary = await listed(session.sessionId);
+    expect(summary.copilotUsage).toEqual(DELTA);
+    expect(summary.costUsd).toBeCloseTo(0.12, 6);
+  });
+
+  it('keeps usage across a daemon restart on the same state dir', async () => {
+    const { session } = await call('sessions.create', { cwd: root, profile: COPILOT });
+    proxyOptions?.onUsage?.(session.sessionId, DELTA);
+    const kept = root;
+    socket.close();
+    await server.close();
+    await boot(true, kept);
+    // A session created without a transcript is not listed after a restart, so read the reloaded state directly.
+    const internals = server as unknown as { copilotUsage: { get(id: string): { credits: number } | undefined }; costFor(id: string): number | undefined };
+    expect(internals.copilotUsage.get(session.sessionId)?.credits).toBe(12);
+    expect(internals.costFor(session.sessionId)).toBeCloseTo(0.12, 6);
+  });
+
+  it('deletes usage when the session is removed', async () => {
+    const { session } = await call('sessions.create', { cwd: root, profile: COPILOT });
+    proxyOptions?.onUsage?.(session.sessionId, DELTA);
+    await runners[0]?.stop();
+    await vi.waitFor(() => expect((server as unknown as { runners: Map<string, unknown> }).runners.has(session.sessionId)).toBe(false));
+    (server as unknown as { publishRemoved(ids: string[]): string[] }).publishRemoved([session.sessionId]);
+    expect((server as unknown as { copilotUsage: { get(id: string): unknown } }).copilotUsage.get(session.sessionId)).toBeUndefined();
   });
 });
