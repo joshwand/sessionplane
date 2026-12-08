@@ -155,6 +155,24 @@ export interface DaemonClientOptions {
   log?: (message: string) => void;
 }
 
+/** Makes Node trust the operating system certificate store in addition to its bundled roots. */
+export const USE_SYSTEM_CA_ENV = 'NODE_USE_SYSTEM_CA';
+const USE_SYSTEM_CA_ON = '1';
+
+/**
+ * Base environment for the spawned daemon: the host env with debugger hooks
+ * removed and Electron's Node mode on. NODE_USE_SYSTEM_CA defaults to on so
+ * HTTPS works behind TLS inspection; a value already set by the host,
+ * including 0, is kept.
+ */
+export function buildDaemonBaseEnv(host: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...host, ELECTRON_RUN_AS_NODE: '1' };
+  delete env['NODE_OPTIONS'];
+  delete env['VSCODE_INSPECTOR_OPTIONS'];
+  if (env[USE_SYSTEM_CA_ENV] === undefined) env[USE_SYSTEM_CA_ENV] = USE_SYSTEM_CA_ON;
+  return env;
+}
+
 export class DaemonClient {
   private socket: WebSocket | undefined;
   private nextId = 1;
@@ -526,9 +544,7 @@ export class DaemonClient {
     // Scrub debugger/electron env: when the extension host runs under js-debug,
     // NODE_OPTIONS carries its bootloader, which would instrument (and can
     // wedge) the detached daemon.
-    const cleanEnv: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-    delete cleanEnv['NODE_OPTIONS'];
-    delete cleanEnv['VSCODE_INSPECTOR_OPTIONS'];
+    const cleanEnv = buildDaemonBaseEnv(process.env);
     // Recover PATH only after scrubbing: the shell subprocess must not load
     // VS Code's debugger either.
     const env = { ...(await withLoginShellPath(cleanEnv)), ...this.options.spawnEnv?.() };

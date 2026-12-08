@@ -416,3 +416,69 @@ describe('copilotInference.setCredential over the WebSocket', () => {
     await expect(pending).resolves.toBe('ghu_NEW');
   });
 });
+
+describe('availability probe failure logging', () => {
+  function makeLogged(fetchFn: typeof fetch, now: () => number = Date.now) {
+    const lines: string[] = [];
+    const service = new CopilotInferenceService({
+      userAgent: 'test',
+      onCredentialNeeded: () => undefined,
+      clientOptions: { fetchFn },
+      log: (m) => lines.push(m),
+      now,
+    });
+    return { service, lines };
+  }
+
+  const probeLines = (lines: string[]): string[] => lines.filter((l) => l.includes('availability probe failed'));
+
+  it('logs the cause code and message of a network error', async () => {
+    const root = Object.assign(new Error('unable to get local issuer certificate'), { code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' });
+    const { service, lines } = makeLogged((async () => { throw new TypeError('fetch failed', { cause: root }); }) as unknown as typeof fetch);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    expect((await settled(service)).state).toBe('unavailable');
+    expect(probeLines(lines)).toHaveLength(1);
+    expect(probeLines(lines)[0]).toContain('kind=unavailable');
+    expect(probeLines(lines)[0]).toContain('cause=UNABLE_TO_GET_ISSUER_CERT_LOCALLY: unable to get local issuer certificate');
+    expect(lines.join('\n')).not.toContain(SECRET);
+    service.dispose();
+  });
+
+  it('logs a timeout', async () => {
+    const { service, lines } = makeLogged((async () => { throw new DOMException('The operation timed out.', 'TimeoutError'); }) as unknown as typeof fetch);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await settled(service);
+    expect(probeLines(lines)[0]).toContain('TimeoutError');
+    service.dispose();
+  });
+
+  it('logs a non-OK HTTP status', async () => {
+    const { service, lines } = makeLogged(fetchReturning(503));
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await settled(service);
+    expect(probeLines(lines)[0]).toContain('kind=unavailable status=503');
+    service.dispose();
+  });
+
+  it('logs a discovery response without endpoints.api', async () => {
+    const { service, lines } = makeLogged((async () => new Response('{}', { status: 200 })) as unknown as typeof fetch);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await settled(service);
+    expect(probeLines(lines)[0]).toContain('no endpoints.api');
+    expect(lines.join('\n')).not.toContain(SECRET);
+    service.dispose();
+  });
+
+  it('does not repeat an identical failure inside the failure cache window', async () => {
+    let clock = 1_000;
+    const { service, lines } = makeLogged(fetchReturning(503), () => clock);
+    await service.setCredential({ source: 'vscode', token: SECRET });
+    await settled(service);
+    for (let i = 0; i < 5; i++) service.status();
+    expect(probeLines(lines)).toHaveLength(1);
+    clock += 31_000;
+    service.status();
+    await vi.waitFor(() => expect(probeLines(lines)).toHaveLength(2));
+    service.dispose();
+  });
+});

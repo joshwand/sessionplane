@@ -5,7 +5,7 @@
 
 import type { CopilotInferenceState, CopilotInferenceStatus, CopilotInferenceTokenSource } from '@sessionplane/protocol';
 
-import { CopilotApiClient, CopilotApiError, type CopilotApiClientOptions } from './copilot-capi.js';
+import { CopilotApiClient, CopilotApiError, describeCopilotFailure, type CopilotApiClientOptions } from './copilot-capi.js';
 import { GhTokenError, GitHubCredentialHolder, readGhToken, type ExecFileFn } from './copilot-credential.js';
 
 /** Daemon environment variable that turns Copilot inference on; any other value leaves it off. */
@@ -68,6 +68,8 @@ export class CopilotInferenceService {
   private source: CopilotInferenceTokenSource | undefined;
   private probeResult: ProbeResult | undefined;
   private probeInflight: string | undefined;
+  /** Last failure line written to the log, so an identical repeat inside the failure cache window is skipped. */
+  private lastProbeLog: { line: string; at: number } | undefined;
   /** Bumped by every setCredential; an asynchronous gh read from an older generation is dropped. */
   private generation = 0;
   private mutating = false;
@@ -185,11 +187,21 @@ export class CopilotInferenceService {
       await this.client.getBaseUrl();
     } catch (err) {
       kind = err instanceof CopilotApiError ? err.kind : 'unavailable';
+      this.logProbeFailure(err);
     }
     if (this.probeInflight === token) this.probeInflight = undefined;
     if (this.holder.get() !== token) return;
     this.probeResult = { token, kind, at: this.now() };
     if (previous !== kind) this.options.onStatusChanged?.();
+  }
+
+  private logProbeFailure(err: unknown): void {
+    const line = `copilot availability probe failed: ${describeCopilotFailure(err)}`;
+    const now = this.now();
+    const last = this.lastProbeLog;
+    if (last !== undefined && last.line === line && now - last.at < AVAILABILITY_FAILURE_TTL_MS) return;
+    this.lastProbeLog = { line, at: now };
+    this.log(line);
   }
 
   dispose(): void {

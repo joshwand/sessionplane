@@ -72,7 +72,7 @@ The token stays in the daemon's memory. It is not written to disk, to settings, 
 | The daemon rejected the GitHub credential as malformed | Sign in again; report a bug if it repeats. |
 | The daemon is not connected yet | Wait a moment and try again. |
 | The account has no Copilot plan | The signed-in account is not entitled to Copilot. Sign in with another account or switch `tokenSource`. |
-| The Copilot API could not be reached | Check your network and try again. |
+| The Copilot API could not be reached | Check your network and try again. Behind TLS inspection (a corporate proxy that re-signs HTTPS), the daemon needs the corporate root certificate; it trusts the operating system certificate store by default (`NODE_USE_SYSTEM_CA`), and a value you set yourself, including `0`, is kept. `daemon.log` records the specific cause, such as `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, `ENOTFOUND` or `TimeoutError`. |
 
 The Copilot profile is never used as a quota fallback target.
 

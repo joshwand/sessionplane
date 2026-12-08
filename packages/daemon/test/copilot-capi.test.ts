@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CopilotApiError, createCopilotApiClient, hashToken, parseCatalog, type CopilotApiClient } from '../src/copilot-capi.js';
 import { GitHubCredentialHolder } from '../src/copilot-credential.js';
@@ -411,5 +411,62 @@ describe('proxy 401 refresh path', () => {
 
   it('hashToken is a stable SHA-256 hex digest', () => {
     expect(hashToken('a')).toBe('ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
+  });
+});
+
+describe('failure detail', () => {
+  const SECRET = 'ghu_SECRET_TOKEN_VALUE_123';
+
+  function certError(): Error {
+    const root = Object.assign(new Error('unable to get local issuer certificate'), { code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' });
+    return new TypeError('fetch failed', { cause: root });
+  }
+
+  function make(fetchFn: typeof fetch, lines: string[], extra: { ttlMs?: number; refreshLeadMs?: number } = {}): CopilotApiClient {
+    const h = new GitHubCredentialHolder();
+    h.set(SECRET);
+    return createCopilotApiClient({ holder: h, userAgent: UA, githubApiUrl: base, allowedBaseProtocols: ['http:'], fetchFn, log: (m) => lines.push(m), ...extra });
+  }
+
+  it('keeps the message and cause of a network error on the CopilotApiError', async () => {
+    const c = make((async () => { throw certError(); }) as unknown as typeof fetch, []);
+    const err = (await c.getBaseUrl().catch((e: unknown) => e)) as CopilotApiError;
+    expect(err).toBeInstanceOf(CopilotApiError);
+    expect(err.kind).toBe('unavailable');
+    expect(err.message).toContain('TypeError: fetch failed');
+    expect((err.cause as Error).message).toBe('fetch failed');
+    expect(JSON.stringify(err.message)).not.toContain(SECRET);
+    c.dispose();
+  });
+
+  it('logs the model catalog failure with its cause and without the token', async () => {
+    const lines: string[] = [];
+    let calls = 0;
+    const fetchFn = (async () => {
+      if (calls++ === 0) return new Response(JSON.stringify({ endpoints: { api: base } }));
+      throw certError();
+    }) as unknown as typeof fetch;
+    const c = make(fetchFn, lines, {});
+    await expect(c.getCatalog()).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('model catalog');
+    expect(lines[0]).toContain('cause=UNABLE_TO_GET_ISSUER_CERT_LOCALLY: unable to get local issuer certificate');
+    expect(lines.join('\n')).not.toContain(SECRET);
+    c.dispose();
+  });
+
+  it('logs the background discovery refresh failure with its cause', async () => {
+    const lines: string[] = [];
+    let calls = 0;
+    const fetchFn = (async () => {
+      if (calls++ === 0) return new Response(JSON.stringify({ endpoints: { api: base } }));
+      throw certError();
+    }) as unknown as typeof fetch;
+    const c = make(fetchFn, lines, { ttlMs: 20, refreshLeadMs: 20 });
+    await c.getBaseUrl();
+    await vi.waitFor(() => expect(lines.some((l) => l.includes('background discovery refresh failed'))).toBe(true));
+    expect(lines.join('\n')).toContain('UNABLE_TO_GET_ISSUER_CERT_LOCALLY');
+    expect(lines.join('\n')).not.toContain(SECRET);
+    c.dispose();
   });
 });
