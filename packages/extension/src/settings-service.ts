@@ -47,7 +47,8 @@ export interface SettingsModelClient {
 
 type RecordValue = Record<string, unknown>;
 const DEFAULT_KEYS: readonly SettingsDefaultKey[] = ['claude.defaultModel', 'codex.defaultModel', 'claude.primaryProfile', 'codex.primaryProfile', 'claude.fallbackProfiles', 'codex.fallbackProfiles', 'defaultPermissionMode'];
-const PROFILE_FIELDS = ['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'noAuth', 'primaryModel', 'subagentModel', 'catalog', 'harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery'] as const;
+const SLOT_MODEL_KEYS: readonly string[] = ['opus', 'sonnet', 'haiku', 'smallFast'];
+const PROFILE_FIELDS = ['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'noAuth', 'primaryModel', 'subagentModel', 'catalog', 'harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery', 'slotModels'] as const;
 /** Longest model ID accepted from a webview star toggle. */
 const MODEL_ID_MAX_LENGTH = 512;
 const ENV = 'env';
@@ -62,7 +63,7 @@ function mergeFields(lower: RecordValue, higher: RecordValue): RecordValue {
   for (const [key, value] of Object.entries(higher)) result[key] = record(result[key]) && record(value) ? mergeFields(record(result[key])!, record(value)!) : value;
   return result;
 }
-/** Drops contextLength and pricing from each record when they are malformed, keeping the entry itself. */
+/** Drops contextLength, pricing and unavailable from each record when they are malformed, keeping the entry itself. */
 function withValidCatalogMetadata(items: readonly unknown[]): unknown[] {
   return items.map(item => {
     const entry = record(item);
@@ -70,6 +71,7 @@ function withValidCatalogMetadata(items: readonly unknown[]): unknown[] {
     const rest: RecordValue = { ...entry };
     delete rest.contextLength;
     delete rest.pricing;
+    delete rest.unavailable;
     return { ...rest, ...catalogMetadata(entry) };
   });
 }
@@ -359,7 +361,7 @@ export class SettingsService {
     const local = record((record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
     const localFields = local === undefined ? undefined : this.visibleFields(local);
     const fields = this.visibleFields(raw ?? {});
-    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { ...this.visibleFields(profile as unknown as RecordValue), displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar ?? '', noAuth: fields.noAuth ?? profile.noAuth ?? false, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
+    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), ...(profile.transport === 'copilot-proxy' ? { transport: profile.transport } : {}), fields: { ...this.visibleFields(profile as unknown as RecordValue), displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar ?? '', noAuth: fields.noAuth ?? profile.noAuth ?? false, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
   }
   private visibleFields(fields: RecordValue): SettingsProfileFields {
     return { ...this.advancedFields(fields), ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.noAuth === 'boolean' ? { noAuth: fields.noAuth } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: withValidCatalogMetadata(fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string')) as ModelCatalogEntry[] } : {}) };
@@ -401,6 +403,7 @@ export class SettingsService {
     // A workspace override is stored sparsely. Comparing against its resolved
     // source avoids copying inherited fields (including unknown fields) into a new local definition.
     const submitted = this.validFields(message.fields);
+    if (submitted.slotModels !== undefined && PROVIDER_PRESETS.find(item => item.id === message.profileId)?.transport !== 'copilot-proxy') throw new SettingsFailure('Slot models apply only to the GitHub Copilot profile.');
     for (const key of message.resetFields ?? []) delete submitted[key];
     const resolvedSource = resolveProfileDefinitions({ get: <T>() => ({ [message.profileId]: inheritedRaw }) as T, inspect: () => undefined }).profiles.find(profile => profile.id === message.profileId);
     const sourceFields: RecordValue = { noAuth: false, credentialEnvVar: '', ...(resolvedSource ? this.visibleFields(resolvedSource as unknown as RecordValue) : {}), ...inheritedRaw };
@@ -440,6 +443,12 @@ export class SettingsService {
       const discovery = record(raw.modelDiscovery);
       if (discovery?.kind === 'openai-compatible' && (discovery.url === undefined || typeof discovery.url === 'string')) result.modelDiscovery = discovery as unknown as NonNullable<SettingsProfileFields['modelDiscovery']>;
       else if (validate) throw new SettingsFailure('Model discovery configuration is invalid.');
+    }
+    if (raw.slotModels !== undefined) {
+      const slots = record(raw.slotModels);
+      if (!slots || Object.entries(slots).some(([key, value]) => !SLOT_MODEL_KEYS.includes(key) || typeof value !== 'string')) {
+        if (validate) throw new SettingsFailure('Slot models must be strings keyed by opus, sonnet, haiku, or smallFast.');
+      } else result.slotModels = Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, (value as string).trim()]).filter(([, value]) => value !== '')) as NonNullable<SettingsProfileFields['slotModels']>;
     }
     return result;
   }

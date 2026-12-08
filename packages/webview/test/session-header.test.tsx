@@ -110,6 +110,24 @@ describe('SessionHeader with fields absent', () => {
   });
 });
 
+describe('SessionHeader Copilot credits', () => {
+  const usage = { credits: 3.84, requests: 2, inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheCreationTokens: 40 };
+
+  it('shows credits beside the spend chip with a token tooltip only when copilotUsage exists', () => {
+    const { container } = renderHeader({ session: { ...coldSession, costUsd: 0.04, copilotUsage: usage } });
+    expect(container.querySelector('.metric-spend')?.textContent).toBe('$0.04+');
+    const chip = container.querySelector('.metric-credits');
+    expect(chip?.textContent).toBe(' · 3.8 credits');
+    expect(chip?.getAttribute('title')).toContain('Requests: 2');
+    expect(chip?.getAttribute('title')).toContain('Cache-creation tokens: 40');
+  });
+
+  it('renders no credits chip for a session without copilotUsage', () => {
+    const { container } = renderHeader({ session: { ...coldSession, costUsd: 0.04 } });
+    expect(container.querySelector('.metric-credits')).toBeNull();
+  });
+});
+
 describe('SessionHeader elapsed', () => {
   const items: ChatItem[] = [
     { kind: 'user', id: 'u1', text: 'go', timestamp: '2026-08-01T00:00:00.000Z' },

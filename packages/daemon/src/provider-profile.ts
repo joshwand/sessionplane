@@ -27,12 +27,16 @@
 
 import {
   baseUrlFor,
+  COPILOT_PROXY_TRANSPORT,
   DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR,
   effectiveCredentialEnvVar,
   NO_AUTH_CREDENTIAL_PLACEHOLDER,
   type AgentProvider,
   type ProviderProfile,
 } from '@sessionplane/protocol';
+
+import type { CapiModel, RefusedModel } from './copilot-capi.js';
+import { copilotModelEnv } from './copilot-transport.js';
 
 /**
  * Where a profile's credential came from, for display and for diagnosis.
@@ -44,7 +48,19 @@ export type CredentialSource = 'secret' | 'environment' | 'missing' | 'none';
 /** Codex's wire format. Chat Completions support was removed, so this is it. */
 const CODEX_WIRE_API = 'responses';
 
+/** What the copilot-proxy transport needs at launch, prepared by the daemon. */
+export interface CopilotProxyLaunch {
+  proxyUrl: string;
+  /** Per-session credential from the proxy. */
+  credential: string;
+  catalog: readonly CapiModel[];
+  /** Models the Copilot API has refused this session; slot overrides naming them fall back. */
+  refused?: readonly RefusedModel[];
+}
+
 export interface ResolveProfileInput {
+  /** Required for a profile with the copilot-proxy transport. */
+  copilot?: CopilotProxyLaunch;
   harness: AgentProvider;
   /** Absent means "run as today", on whatever auth the local CLI already has. */
   profile?: ProviderProfile;
@@ -79,6 +95,8 @@ export interface ResolvedProfile {
    * comment for why it is not an environment variable.
    */
   subagentModel: string | undefined;
+  /** True when the run goes through the Copilot proxy, so its spend comes from Copilot credits. */
+  copilotProxy?: true;
   credentialSource: CredentialSource;
 }
 
@@ -128,6 +146,24 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
 
   const env: Record<string, string> = { ...userEnv };
   const configOverrides: string[] = [];
+
+  if (profile.transport === COPILOT_PROXY_TRANSPORT) {
+    if (harness !== 'claude') {
+      throw new Error(`Profile '${profile.id}' uses the ${COPILOT_PROXY_TRANSPORT} transport, which serves only the claude harness`);
+    }
+    if (input.copilot === undefined) {
+      throw new Error(`Profile '${profile.id}' needs a prepared Copilot proxy launch`);
+    }
+    // The proxy credential replaces whatever the shell exports: an Anthropic
+    // key must not travel to the proxy, and the empty API key stops the CLI
+    // from preferring it over the bearer token.
+    env['ANTHROPIC_BASE_URL'] = input.copilot.proxyUrl;
+    env['ANTHROPIC_AUTH_TOKEN'] = input.copilot.credential;
+    env['ANTHROPIC_API_KEY'] = '';
+    Object.assign(env, copilotModelEnv(input.copilot.catalog, profile.slotModels, primaryModel, undefined, input.copilot.refused));
+    if (subagentModel !== undefined) env['CLAUDE_CODE_SUBAGENT_MODEL'] = subagentModel;
+    return { env, configOverrides, primaryModel, subagentModel, credentialSource: 'none', copilotProxy: true };
+  }
 
   if (harness === 'claude') {
     env['ANTHROPIC_BASE_URL'] = baseUrl;

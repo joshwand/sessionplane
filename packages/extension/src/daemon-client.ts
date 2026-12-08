@@ -142,6 +142,8 @@ export interface DaemonClientOptions {
    * Reported once per distinct message; retrying continues.
    */
   onStartRefused?: (message: string) => void;
+  /** Extra environment variables for a spawned daemon, read at each spawn. */
+  spawnEnv?: () => Record<string, string>;
   /** Base spawn wait; defaults to SPAWN_WAIT_MS. */
   spawnWaitMs?: number;
   /** Cap on a lock-extended spawn wait; defaults to SPAWN_WAIT_MAX_MS. */
@@ -529,7 +531,7 @@ export class DaemonClient {
     delete cleanEnv['VSCODE_INSPECTOR_OPTIONS'];
     // Recover PATH only after scrubbing: the shell subprocess must not load
     // VS Code's debugger either.
-    const env = await withLoginShellPath(cleanEnv);
+    const env = { ...(await withLoginShellPath(cleanEnv)), ...this.options.spawnEnv?.() };
     this.startRefusal = undefined;
     // stderr stays piped for the life of the daemon so its refusal reason is readable; it is always drained.
     const child = spawn(process.execPath, [this.options.daemonScriptPath], {
@@ -624,7 +626,7 @@ export class DaemonClient {
     let message: {
       id?: number;
       result?: unknown;
-      error?: { code: number; message: string };
+      error?: { code: number; message: string; data?: unknown };
       method?: string;
       params?: unknown;
     };
@@ -639,7 +641,7 @@ export class DaemonClient {
       this.pending.delete(message.id);
       clearTimeout(waiter.timer);
       if (message.error !== undefined) {
-        waiter.reject(new DaemonRpcError(message.error.code, message.error.message));
+        waiter.reject(new DaemonRpcError(message.error.code, message.error.message, message.error.data));
       } else {
         waiter.resolve(message.result);
       }
@@ -700,6 +702,7 @@ export class DaemonRpcError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message);
   }

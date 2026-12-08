@@ -2,13 +2,15 @@
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
 import type { Attachment, CodexNativeInput, TurnTokenEstimate } from './attachments.js';
-import type { ModelCatalogEntry, ModelPricing, ProviderProfile } from './providers.js';
+import type { ModelCatalogEntry, ModelPricing, ModelUnavailable, ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
   ChainSummary,
   ChatItem,
   ModelShortlist,
   ModelShortlistKey,
+  CopilotInferenceStatus,
+  CopilotInferenceTokenSource,
   DaemonStatus,
   DetachedJob,
   DetachedJobKind,
@@ -448,7 +450,18 @@ export interface RpcRequestMap {
    */
   'models.list': {
     params: { sessionId?: string; provider?: AgentProvider; refresh?: boolean };
-    result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+    result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing; unavailable?: ModelUnavailable }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+  };
+  /**
+   * Sets or clears the GitHub credential for Copilot inference. Source `vscode`:
+   * `token` sets it, `clear` removes it. Source `gh`: `token` is not allowed;
+   * the daemon runs the gh CLI itself (`clear` removes the token). The token is
+   * held in daemon memory only and never echoed. MethodNotFound while the
+   * daemon's feature flag is off.
+   */
+  'copilotInference.setCredential': {
+    params: { source: CopilotInferenceTokenSource; token?: string; login?: string; clear?: boolean };
+    result: { status: CopilotInferenceStatus };
   };
   /** Starred and recent model IDs for a profile or provider; empty arrays when unknown. */
   'models.shortlist.get': {

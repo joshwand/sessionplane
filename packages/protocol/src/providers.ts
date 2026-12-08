@@ -33,12 +33,51 @@ export interface ModelCatalogEntry {
   contextLength?: number;
   /** Token prices in USD, only when the provider reports both. */
   pricing?: ModelPricing;
+  /** Set when the model is listed but cannot be used; absent for a usable model. */
+  unavailable?: ModelUnavailable;
 }
 
-/** Input and output token prices in USD per million tokens. */
+/** Why a listed model cannot be used. */
+export interface ModelUnavailable {
+  /** Machine-readable reason, e.g. `policy-disabled` or `model_not_available_for_integrator`. */
+  code: string;
+  /** Human-readable detail, when the provider gives one. */
+  message?: string;
+}
+
+/** Input and output token prices in USD per million tokens, plus credit prices where the provider bills in credits. */
 export interface ModelPricing {
   inputPerMillionTokens: number;
   outputPerMillionTokens: number;
+  /** The same prices in provider credits per million tokens (GitHub Copilot). */
+  credits?: ModelCreditPricing;
+}
+
+/** Token prices in credits per million tokens. */
+export interface ModelCreditPricing {
+  inputPerMillionTokens: number;
+  outputPerMillionTokens: number;
+  cacheReadPerMillionTokens?: number;
+}
+
+/** Nano-AIU (GitHub's billing unit) in one credit. */
+export const NANO_AIU_PER_CREDIT = 1e9;
+
+/** US dollars per credit. */
+export const USD_PER_CREDIT = 0.01;
+
+/** Converts nano-AIU to credits. */
+export function creditsFromNanoAiu(nanoAiu: number): number {
+  return nanoAiu / NANO_AIU_PER_CREDIT;
+}
+
+/** Builds pricing carrying both the credit prices and their USD equivalents. */
+export function pricingFromCredits(credits: ModelCreditPricing): ModelPricing {
+  return {
+    inputPerMillionTokens: credits.inputPerMillionTokens * USD_PER_CREDIT,
+    outputPerMillionTokens: credits.outputPerMillionTokens * USD_PER_CREDIT,
+    credits: { ...credits },
+  };
 }
 
 /** A context length is a positive finite number of tokens. */
@@ -56,7 +95,29 @@ export function parseModelPricing(value: unknown): ModelPricing | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const { inputPerMillionTokens, outputPerMillionTokens } = value as Record<string, unknown>;
   if (!isValidPrice(inputPerMillionTokens) || !isValidPrice(outputPerMillionTokens)) return undefined;
-  return { inputPerMillionTokens, outputPerMillionTokens };
+  const rawCredits = (value as Record<string, unknown>).credits;
+  if (rawCredits === undefined) return { inputPerMillionTokens, outputPerMillionTokens };
+  const credits = parseModelCreditPricing(rawCredits);
+  if (!credits) return undefined;
+  return { inputPerMillionTokens, outputPerMillionTokens, credits };
+}
+
+/** Returns the value as credit pricing when its prices are valid, otherwise undefined. */
+export function parseModelCreditPricing(value: unknown): ModelCreditPricing | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { inputPerMillionTokens, outputPerMillionTokens, cacheReadPerMillionTokens } = value as Record<string, unknown>;
+  if (!isValidPrice(inputPerMillionTokens) || !isValidPrice(outputPerMillionTokens)) return undefined;
+  if (cacheReadPerMillionTokens === undefined) return { inputPerMillionTokens, outputPerMillionTokens };
+  if (!isValidPrice(cacheReadPerMillionTokens)) return undefined;
+  return { inputPerMillionTokens, outputPerMillionTokens, cacheReadPerMillionTokens };
+}
+
+/** Returns the value as an unavailable marker when it has a non-empty string code, otherwise undefined. */
+export function parseModelUnavailable(value: unknown): ModelUnavailable | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { code, message } = value as Record<string, unknown>;
+  if (typeof code !== 'string' || code === '') return undefined;
+  return typeof message === 'string' ? { code, message } : { code };
 }
 
 /**
@@ -123,6 +184,32 @@ export interface ProviderProfile {
    * an endpoint that did not ask for it.
    */
   modelDiscovery?: ModelDiscoveryConfig;
+  /**
+   * How the daemon reaches the endpoint. Absent means `baseUrl` is used as
+   * written. `copilot-proxy` has the daemon resolve the endpoint and a
+   * per-session credential at launch from its own loopback Copilot proxy, so
+   * `baseUrl` and any stored secret are not used. Serves the Claude harness only.
+   */
+  transport?: ProfileTransport;
+  /**
+   * Provider-specific model ids for the Claude Code model slots, used by the
+   * `copilot-proxy` transport. A slot left unset takes the first enabled
+   * catalog model of its family.
+   */
+  slotModels?: ProfileSlotModels;
+}
+
+/** The profile transports the daemon knows. */
+export const COPILOT_PROXY_TRANSPORT = 'copilot-proxy';
+export type ProfileTransport = typeof COPILOT_PROXY_TRANSPORT;
+
+/** Claude Code model slots, each mapped to an environment variable by the daemon. */
+export interface ProfileSlotModels {
+  opus?: string;
+  sonnet?: string;
+  haiku?: string;
+  /** Background requests such as titles and summaries. */
+  smallFast?: string;
 }
 
 /**
@@ -271,7 +358,16 @@ export function translateLiveModel(
 export function validateProfile(profile: ProviderProfile): string[] {
   const problems: string[] = [];
   if (profile.id.trim() === '') problems.push('Profile id is empty.');
-  if (profile.baseUrl.trim() === '') problems.push(`Profile '${profile.id}' has no base URL.`);
+  if (profile.transport !== undefined && profile.transport !== COPILOT_PROXY_TRANSPORT) {
+    problems.push(`Profile '${profile.id}' has an unknown transport '${String(profile.transport)}'.`);
+  }
+  if (profile.transport === COPILOT_PROXY_TRANSPORT) {
+    if (profile.harnesses.some((harness) => harness !== 'claude')) {
+      problems.push(`Profile '${profile.id}' uses the ${COPILOT_PROXY_TRANSPORT} transport, which serves only the claude harness.`);
+    }
+  } else if (profile.baseUrl.trim() === '') {
+    problems.push(`Profile '${profile.id}' has no base URL.`);
+  }
   if (profile.harnesses.length === 0) {
     problems.push(`Profile '${profile.id}' names no harness.`);
   }

@@ -1,3 +1,4 @@
+import { setWorkspaceTrustReader } from '../src/copilot-inference.js';
 import { describe, expect, it } from 'vitest';
 import type { SettingsScope } from '@sessionplane/session-view';
 import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
@@ -280,6 +281,25 @@ describe('settings defaults and advanced fields', () => {
     expect(loaded.snapshot.defaults?.codex.defaultModel.value).toBe('');
     expect(loaded.snapshot.defaults?.permissionMode.effectiveValue).toBe('default');
   });
+  it('reports transport and saves, validates and resets slotModels on the Copilot profile only', async () => {
+    const COPILOT = 'github-copilot';
+    const { service, layers } = scoped();
+    setWorkspaceTrustReader(() => true);
+    layers.user!['copilotInference.enabled'] = true;
+    let loaded = await baseline(service, workspace);
+    const copilot = () => loaded.snapshot.profiles.find(p => p.id === COPILOT);
+    const save = (profileId: string, fields: unknown, resetFields?: string[]) => service.handle({ type: 'saveProfile', requestId: 'r', scope: workspace, profileId, fields, ...(resetFields ? { resetFields } : {}), baseline: loaded.baseline } as never);
+    expect(copilot()?.transport).toBe('copilot-proxy');
+    expect(loaded.snapshot.profiles.find(p => p.id === 'openrouter')?.transport).toBeUndefined();
+    expect(await save(COPILOT, { slotModels: { opus: ' claude-opus-4 ', sonnet: '' } })).toMatchObject({ ok: true });
+    expect((layers.workspace!.providerProfiles as Record<string, unknown>)[COPILOT]).toEqual({ slotModels: { opus: 'claude-opus-4' } });
+    loaded = await baseline(service, workspace);
+    expect(copilot()?.fields.slotModels).toMatchObject({ opus: 'claude-opus-4' });
+    for (const slotModels of ['opus', { opus: 1 }, { turbo: 'x' }]) expect(await save(COPILOT, { slotModels })).toMatchObject({ ok: false, code: 'validation' });
+    expect(await save('openrouter', { slotModels: { opus: 'x' } })).toMatchObject({ ok: false, code: 'validation' });
+    expect(await save(COPILOT, {}, ['slotModels'])).toMatchObject({ ok: true });
+    expect(JSON.stringify(layers.workspace!.providerProfiles ?? {})).not.toContain('claude-opus-4');
+  });
   it('edits advanced fields sparsely, validates discovery, and resets a nested override to inherited endpoints', async () => {
     const { service, layers } = scoped();
     layers.user!.providerProfiles = { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['claude', 'codex'], catalog: [{ id: 'm', canonical: 'mapped' }], primaryModel: 'm', subagentModel: 'm', harnessBaseUrl: { claude: 'https://claude.test', codex: 'https://codex.test' }, unknown: true } };
@@ -361,6 +381,15 @@ describe('visibility and catalog host bridge', () => {
     expect(await b.service.handle({ type: 'saveDefault', requestId: 'bad', scope: user, key: 'claude.primaryProfile', value: 'openrouter', baseline: loaded.baseline })).toMatchObject({ code: 'validation' });
     expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'bad', scope: user, profileId: 'zai', enabled: 'yes', baseline: loaded.baseline } as never)).toMatchObject({ code: 'validation' });
     expect(await b.service.handle({ type: 'saveDefault', requestId: 'repair', scope: user, key: 'claude.fallbackProfiles', value: ['zai'], baseline: loaded.baseline })).toMatchObject({ ok: true });
+  });
+  it('discovers the Copilot profile with no credential lookup and passes unavailable entries through', async () => {
+    const b = bridge(); setWorkspaceTrustReader(() => true); b.layers.user!['copilotInference.enabled'] = true;
+    const response = await b.service.loadModels({ type: 'loadModels', requestId: 'copilot', scope: user, profileId: 'github-copilot' });
+    expect(b.reads()).toBe(0);
+    const discover = b.requests.filter(r => r.method === 'models.discover');
+    expect(discover).toHaveLength(1);
+    expect(discover[0]!.params).toEqual({ profile: expect.objectContaining({ id: 'github-copilot', transport: 'copilot-proxy' }) });
+    expect(response).toMatchObject({ type: 'settingsModels', requestId: 'copilot', catalog: [{ id: 'remote' }], source: 'stale' });
   });
   it('uses only saved profile and host key; returns model state without settings or secrets', async () => {
     const b = bridge();

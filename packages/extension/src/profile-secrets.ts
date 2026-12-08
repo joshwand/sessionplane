@@ -1,4 +1,4 @@
-import { effectiveCredentialEnvVar, type AgentProvider, type ProviderProfile } from "@sessionplane/protocol";
+import { COPILOT_PROXY_TRANSPORT, effectiveCredentialEnvVar, type AgentProvider, type ProviderProfile } from "@sessionplane/protocol";
 
 /**
  * The credential variable the profile uses for `harness`, defaulting to the
@@ -48,7 +48,7 @@ export async function resolveProfileCredential(
   // A noAuth profile needs no credential at all; the daemon sends a fixed
   // placeholder, so there is nothing to look up in SecretStorage or the
   // environment, and nothing here is ever a secret.
-  if (profile.noAuth) return { source: "none" };
+  if (profile.noAuth || profile.transport === COPILOT_PROXY_TRANSPORT) return { source: "none" };
   const stored = await secrets.get(profile.id);
   if (stored !== undefined && stored !== "")
     return { secret: stored, source: "secret" };

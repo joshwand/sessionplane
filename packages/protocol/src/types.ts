@@ -163,6 +163,12 @@ export interface Session {
    */
   costUsd?: number;
   /**
+   * Per-session GitHub Copilot usage summed by the daemon's Copilot proxy,
+   * persisted by the daemon across restarts. Absent when the session has not
+   * used the proxy.
+   */
+  copilotUsage?: CopilotSessionUsage;
+  /**
    * Delegated work under this session: subagents and backgrounded tool runs.
    * An attached runner reports the live list, which wins while it is attached.
    * With no runner reporting, the daemon derives the list from the subagent
@@ -894,6 +900,41 @@ export interface DaemonCapabilities {
   detachedJobs?: { rpcVersion: 1; storeVersion: 1; periodicSampling?: boolean };
   /** Daemon-stored starred and recent model IDs (`models.shortlist.*`). */
   modelShortlist?: { rpcVersion: 1 };
+  /** Copilot inference credential RPCs; advertised only while the daemon's feature flag is on. */
+  copilotInference?: { rpcVersion: 1 };
+}
+
+/**
+ * Where the GitHub token for Copilot inference comes from. `vscode` means a
+ * client pushes it; `gh` means the daemon runs the gh CLI itself.
+ */
+export type CopilotInferenceTokenSource = 'vscode' | 'gh';
+
+/**
+ * Copilot inference availability. `available`, `signed-out` and `no-copilot`
+ * use the names of the Copilot provider design's availability states; that
+ * type is not on this branch, so this one mirrors it and the two should be
+ * merged into one when both reach main.
+ */
+export type CopilotInferenceState = 'disabled' | 'checking' | 'signed-out' | 'no-copilot' | 'unavailable' | 'available';
+
+/** Why the daemon could not read a token from the gh CLI. */
+export type CopilotGhFailureCode = 'gh-missing' | 'gh-not-logged-in' | 'gh-timeout' | 'gh-failed';
+
+/** `data` of the AuthRequired error from copilotInference.setCredential when the gh read failed. */
+export interface CopilotCredentialErrorData {
+  ghFailure: CopilotGhFailureCode;
+}
+
+/** Copilot inference status. Never carries a token. */
+export interface CopilotInferenceStatus {
+  state: CopilotInferenceState;
+  /** Token source from the last setCredential; absent until one arrives. */
+  source?: CopilotInferenceTokenSource;
+  /** GitHub login supplied with the credential, when known. */
+  login?: string;
+  /** What to do or what went wrong, for display. */
+  message?: string;
 }
 
 export interface DaemonStatus {
@@ -912,6 +953,8 @@ export interface DaemonStatus {
   startedAt?: number;
   /** Absent on older daemons and on implementations without optional features. */
   capabilities?: DaemonCapabilities;
+  /** Copilot inference availability; `state: 'disabled'` when the daemon's feature flag is off. */
+  copilotInference?: CopilotInferenceStatus;
 }
 
 export interface PermissionRequestPayload {
@@ -1065,3 +1108,15 @@ export interface SearchHit {
 
 /** Where a search hit's text came from. Mirrors @sessionplane/transcript's SearchField. */
 export type SearchField = 'title' | 'user' | 'assistant' | 'thinking' | 'tool_input' | 'tool_output';
+
+/** GitHub Copilot usage summed over one session's proxied requests. */
+export interface CopilotSessionUsage {
+  /** Credits billed (1 credit = 0.01 USD). */
+  credits: number;
+  /** Proxied requests counted. */
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}

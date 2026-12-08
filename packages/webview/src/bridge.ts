@@ -53,6 +53,8 @@ export interface ModelChoice {
   contextLength?: number;
   /** Token prices in USD per million tokens, only when the provider reports both. */
   pricing?: import('@sessionplane/protocol').ModelPricing;
+  /** Set when the model is listed but cannot be chosen; shown greyed out with the reason. */
+  unavailable?: import('@sessionplane/protocol').ModelUnavailable;
 }
 
 /**

@@ -12,7 +12,7 @@
 // set rather than an authoritative list, and the override path is the supported
 // way to reach a model that is newer than the installed build.
 
-import type { ModelCatalogEntry, ProviderProfile } from './providers.js';
+import { COPILOT_PROXY_TRANSPORT, type ModelCatalogEntry, type ProviderProfile } from './providers.js';
 
 /**
  * Canonical model names. A canonical name is our own identifier for "the same
@@ -124,11 +124,44 @@ export const ZAI_PRESET: ProviderProfile = {
   subagentModel: 'glm-4.5-air',
 };
 
+/** Id of the GitHub Copilot inference preset. */
+export const COPILOT_INFERENCE_PRESET_ID = 'github-copilot';
+
+/** Display-name suffix that marks the Copilot preset as using an undocumented endpoint. */
+export const COPILOT_UNOFFICIAL_LABEL = '(unofficial)';
+
+/**
+ * Claude sessions whose inference is served by GitHub Copilot's API through
+ * the daemon's loopback proxy. The endpoint is undocumented for third-party
+ * tools, so the display name carries the unofficial label wherever a profile
+ * name appears. The profile has no base URL or stored credential: the daemon
+ * resolves both at launch. The catalog is a starting set; the daemon picks
+ * each Claude Code model slot from the live Copilot catalog unless
+ * `slotModels` names one.
+ */
+export const COPILOT_INFERENCE_PRESET: ProviderProfile = {
+  id: COPILOT_INFERENCE_PRESET_ID,
+  displayName: `GitHub Copilot ${COPILOT_UNOFFICIAL_LABEL}`,
+  baseUrl: '',
+  harnesses: ['claude'],
+  transport: COPILOT_PROXY_TRANSPORT,
+  catalog: [
+    {
+      id: 'claude-haiku-4-5',
+      canonical: CANONICAL_MODELS.claudeHaiku45,
+      displayName: 'Claude Haiku 4.5',
+    },
+  ],
+  primaryModel: 'claude-haiku-4-5',
+  subagentModel: 'claude-haiku-4-5',
+};
+
 /** Every shipped preset, in the order a picker should offer them. */
 export const PROVIDER_PRESETS: readonly ProviderProfile[] = [
   ANTHROPIC_PRESET,
   OPENROUTER_PRESET,
   ZAI_PRESET,
+  COPILOT_INFERENCE_PRESET,
 ];
 
 /** The shipped preset with this id, if there is one. */

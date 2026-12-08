@@ -1,12 +1,12 @@
 # Copilot inference for Claude sessions
 
-Status: approved 2026-12-03 (TASK-159.1). The proxy core (TASK-159.3) and the daemon
-side of the transport (TASK-159.6) are built on `feature/task-159-copilot-inference`, and the extension side (TASK-159.4: preset,
-settings, risk notice, sign-in, slot-model settings, user documentation) is merged into that
-feature branch. A live Claude session has completed a turn
-with tool use through the whole path, including one in a real VS Code with the VS Code
-GitHub sign-in (TASK-159.4). Nothing is on main. Parent task
-TASK-159; implementation subtasks TASK-159.3 to 159.6 (section 9).
+Status: approved 2026-12-03 (TASK-159.1); built and on main. The proxy core (TASK-159.3),
+the daemon side of the transport (TASK-159.6), local count_tokens (TASK-159.7), the extension
+side (TASK-159.4: preset, settings, risk notice, sign-in, slot-model settings, user
+documentation) and the model catalog and credit usage (TASK-159.5) are merged. A live Claude
+session has completed a turn with tool use through the whole path, including one in a real
+VS Code with the VS Code GitHub sign-in (TASK-159.4). Parent task TASK-159; implementation
+subtasks TASK-159.3 to 159.7 (section 9).
 TASK-159.2's probe results are folded in.
 
 A Claude session keeps the Claude Agent SDK harness, the `claude` binary and the
@@ -265,7 +265,6 @@ as listed in sections 8 and 9.
 
 ### Implementation (TASK-159.5, catalog and credit usage)
 
-On the feature branch.
 
 - Catalog: `CopilotApiClient.parseCatalog` keeps `creditPricing` from `/models`
   `billing.token_prices` (nano-AIU per `batch_size` tokens) and marks disabled models

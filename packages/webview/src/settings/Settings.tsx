@@ -17,10 +17,20 @@ import { EnvironmentEditor } from './EnvironmentEditor.js';
 import { AdvancedProfileFields } from './AdvancedProfileFields.js';
 import { SessionDefaults } from './SessionDefaults.js';
 import { ModelPicker } from './ModelPicker.js';
+import { SlotModelSelect } from './SlotModelSelect.js';
 import { useSettingsModels } from './useSettingsModels.js';
 
 type Tab = 'defaults' | 'providers' | 'environment';
-type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>> & Pick<SettingsProfileFields, 'harnessBaseUrl' | 'anthropicCredentialVar' | 'modelDiscovery'>;
+type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>> & Pick<SettingsProfileFields, 'harnessBaseUrl' | 'anthropicCredentialVar' | 'modelDiscovery' | 'slotModels'>;
+
+type SlotKey = keyof NonNullable<SettingsProfileFields['slotModels']>;
+const SLOT_MODEL_INPUTS: readonly { key: SlotKey; label: string; family: string }[] = [
+  { key: 'opus', label: 'Opus default model', family: 'opus' },
+  { key: 'sonnet', label: 'Sonnet default model', family: 'sonnet' },
+  { key: 'haiku', label: 'Haiku default model', family: 'haiku' },
+  { key: 'smallFast', label: 'Background (small fast) model', family: 'haiku' },
+];
+const SLOT_MODEL_HELP = 'Choose Default to use the first enabled Copilot model of that family. If a saved model becomes unavailable, the first enabled model of that family is used instead. Only enabled models are listed; choose Other to enter a model ID by hand. Background requests use the Haiku model when one is enabled, else the primary model.';
 
 const EMPTY_DRAFT: Draft = { displayName: '', baseUrl: '', harnesses: ['claude'], credentialEnvVar: '', noAuth: false, primaryModel: '', subagentModel: '', catalog: [] };
 
@@ -56,6 +66,7 @@ function profileDraft(profile: SettingsProfile | undefined): Draft {
     ...(f?.harnessBaseUrl === undefined ? {} : { harnessBaseUrl: { ...f.harnessBaseUrl } }),
     ...(f?.anthropicCredentialVar === undefined ? {} : { anthropicCredentialVar: f.anthropicCredentialVar }),
     ...(f?.modelDiscovery === undefined ? {} : { modelDiscovery: { ...f.modelDiscovery } }),
+    ...(f?.slotModels === undefined && profile?.transport !== 'copilot-proxy' ? {} : { slotModels: { ...f?.slotModels } }),
   };
 }
 
@@ -77,12 +88,14 @@ function mergeLiveAndSaved(live: readonly ModelCatalogEntry[], saved: readonly M
     const discovered = merged.get(entry.id);
     const contextLength = discovered?.contextLength ?? entry.contextLength;
     const pricing = discovered?.pricing ?? entry.pricing;
+    const unavailable = discovered?.unavailable ?? entry.unavailable;
     merged.set(entry.id, {
       id: entry.id,
       canonical: entry.canonical,
       ...(entry.displayName !== undefined ? { displayName: entry.displayName } : discovered?.displayName !== undefined ? { displayName: discovered.displayName } : {}),
       ...(contextLength !== undefined ? { contextLength } : {}),
       ...(pricing !== undefined ? { pricing } : {}),
+      ...(unavailable !== undefined ? { unavailable } : {}),
     });
   }
   return [...merged.values()];
@@ -131,6 +144,7 @@ export function Settings(): JSX.Element {
   const disabledIds = snapshot?.disabledProfileIds ?? [];
   const selectedDisabled = selectedId !== undefined && disabledIds.includes(selectedId);
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
+  const copilot = selected?.transport === 'copilot-proxy';
   const dirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
   const selectedPresetId = selected?.preset ? selected.id : undefined;
   const effectiveCatalog = useMemo(() => {
@@ -218,6 +232,13 @@ export function Settings(): JSX.Element {
         ? { id: entry.id, canonical: entry.canonical, ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}) }
         : { id, canonical: id }] : previous.catalog }));
   };
+  const setSlotModel = (slot: SlotKey, value: string): void => {
+    setResetFields((fields) => fields.filter((field) => field !== 'slotModels'));
+    setDraft((previous) => {
+      const { [slot]: _removed, ...rest } = previous.slotModels ?? {};
+      return { ...previous, slotModels: value.trim() === '' ? rest : { ...rest, [slot]: value } };
+    });
+  };
   const addCustom = (): void => {
     if (dirty) { setDirtyBlocked(true); return; }
     if (snapshot?.scope.kind === 'folder') return;
@@ -291,7 +312,7 @@ export function Settings(): JSX.Element {
             <button type="button" className="quiet-action" disabled={busy || dirty} onClick={() => { setShowAddChoices(false); setTab('defaults'); }}>Review primary and fallback settings</button>
           </section>}
           {selected?.source === 'inherited' && !overriding && <div className="settings-status">This provider is inherited. <button onClick={() => setOverriding(true)}>Override here</button></div>}
-          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable (optional)<input value={draft.credentialEnvVar} placeholder={credentialPlaceholder(draft.harnesses)} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
+          {!copilot && <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable (optional)<input value={draft.credentialEnvVar} placeholder={credentialPlaceholder(draft.harnesses)} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>}
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend>
             <p className="muted">{newProfile ? 'Save this provider before discovering its models. Enter primary and subagent model IDs manually.' : 'Discovery uses the saved connection settings. Save connection changes before refreshing.'}</p>
             <div className="field-grid">
@@ -299,10 +320,14 @@ export function Settings(): JSX.Element {
               <ModelPicker {...liveModels} label="Subagent model" value={draft.subagentModel} catalog={availableModels} disabled={!editable || providerLocked} onChange={(id, entry) => chooseModel('subagentModel', id, entry)} />
             </div>
           </fieldset>
-          {!draft.noAuth && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
+          {copilot && <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Default models by family</legend>
+            <p className="muted">{SLOT_MODEL_HELP}</p>
+            <div className="field-grid">{SLOT_MODEL_INPUTS.map(({ key: slot, label, family }) => <SlotModelSelect key={slot} label={label} family={family} value={draft.slotModels?.[slot] ?? ''} catalog={availableModels} onChange={(value) => setSlotModel(slot, value)} />)}</div>
+          </fieldset>}
+          {!draft.noAuth && !copilot && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
           <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <><span className="dirty">Unsaved changes</span><button disabled={busy} onClick={discard}>Discard changes</button></>}</div>
           <div className="actions">{draft.harnesses.map((provider) => <button className="quiet-action" key={provider} disabled={busy || dirty || selectedDisabled} onClick={() => primary(provider)}>Use as default for {provider === 'claude' ? 'Claude' : 'Codex'}</button>)}{!newProfile && <button className="quiet-action danger" disabled={busy || dirty} onClick={resetOrDelete}>{selected?.preset ? 'Reset overrides' : 'Delete provider'}</button>}</div>
-          <AdvancedProfileFields preset={selected?.preset ?? false} fields={draft} localFields={newProfile ? {} : selected?.localFields ?? (selected?.source === 'local' ? selected.fields : {})} disabled={!editable || providerLocked} resetFields={resetFields} onChange={(field, value) => { setResetFields((fields) => fields.filter((item) => item !== field)); setDraft((previous) => ({ ...previous, [field]: value })); }} onReset={(field) => setResetFields((fields) => fields.includes(field) ? fields.filter((item) => item !== field) : [...fields, field])} />
+          {!copilot && <AdvancedProfileFields preset={selected?.preset ?? false} fields={draft} localFields={newProfile ? {} : selected?.localFields ?? (selected?.source === 'local' ? selected.fields : {})} disabled={!editable || providerLocked} resetFields={resetFields} onChange={(field, value) => { setResetFields((fields) => fields.filter((item) => item !== field)); setDraft((previous) => ({ ...previous, [field]: value })); }} onReset={(field) => setResetFields((fields) => fields.includes(field) ? fields.filter((item) => item !== field) : [...fields, field])} />}
           <section className="settings-group env-slot"><h4 className="settings-group-title">Environment</h4><p className="muted">Profile variables override general variables.</p><EnvironmentEditor key={`profile-${scopeKey(snapshot.scope)}-${selectedId}-${editorKey}`} rows={selected?.environment ?? []} scope={snapshot.scope} profileId={selectedId} baseline={baseline} busy={busy || profileDirty || key !== ''} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section>
         </>}</section>}
     </section>

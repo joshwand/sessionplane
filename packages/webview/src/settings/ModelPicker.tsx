@@ -40,6 +40,7 @@ function toItem(entry: ModelCatalogEntry): ModelComboboxItem {
     ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}),
     ...(entry.contextLength !== undefined ? { contextLength: entry.contextLength } : {}),
     ...(entry.pricing !== undefined ? { pricing: entry.pricing } : {}),
+    ...(entry.unavailable !== undefined ? { unavailable: entry.unavailable } : {}),
   };
 }
 

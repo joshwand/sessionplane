@@ -5,6 +5,8 @@ import {
   buildRows,
   formatContextLength,
   formatPricing,
+  isUnavailableRow,
+  unavailableReason,
   type ComboboxRow,
   type ModelComboboxItem,
 } from './model-combobox/filter.js';
@@ -51,7 +53,7 @@ export const ROW_HEIGHT_ESTIMATE = ROW_HEIGHT_SINGLE;
 /** Two-line rows (name plus ID) are taller than name-only rows. */
 export function rowHeight(row: ComboboxRow): number {
   if (row.kind === 'footer') return ROW_HEIGHT_FOOTER;
-  return row.kind === 'item' && (row.item?.displayName ?? row.id) !== row.id ? ROW_HEIGHT_DOUBLE : ROW_HEIGHT_SINGLE;
+  return row.kind === 'item' && ((row.item?.displayName ?? row.id) !== row.id || row.item?.unavailable !== undefined) ? ROW_HEIGHT_DOUBLE : ROW_HEIGHT_SINGLE;
 }
 const POPUP_MIN_WIDTH = 360;
 const POPUP_MAX_PX = 480;
@@ -116,7 +118,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
 
   const isSelectable = (index: number): boolean => {
     const row = rows[index];
-    return row !== undefined && row.kind !== 'footer' && (row.kind !== 'empty' || emptyOption?.selectable === true);
+    return row !== undefined && row.kind !== 'footer' && !isUnavailableRow(row) && (row.kind !== 'empty' || emptyOption?.selectable === true);
   };
   const firstSelectable = rows.findIndex((_, index) => isSelectable(index));
   const clampedActive = Math.min(active, Math.max(0, rows.length - 1));
@@ -183,7 +185,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   }
   function choose(row: ComboboxRow | undefined): void {
-    if (row === undefined || row.kind === 'footer' || disabled === true) return;
+    if (row === undefined || row.kind === 'footer' || isUnavailableRow(row) || disabled === true) return;
     if (row.kind === 'empty' && emptyOption?.selectable !== true) return;
     if (row.id !== value) onSelect(row.id);
     close(true);
@@ -251,10 +253,10 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
             const selected = virtual.index === selectedIndex && isSelectable(virtual.index);
             const isStarred = row.kind === 'item' && starredSet.has(row.id);
             return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
-              aria-selected={row.kind === 'footer' ? undefined : selected} aria-disabled={row.kind === 'footer' ? true : undefined}
+              aria-selected={row.kind === 'footer' ? undefined : selected} aria-disabled={row.kind === 'footer' || isUnavailableRow(row) ? true : undefined}
               aria-description={isStarred ? 'starred' : undefined} aria-setsize={row.kind === 'footer' ? undefined : optionCount} aria-posinset={row.kind === 'footer' ? undefined : virtual.index + 1}
-              title={row.item?.description}
-              className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true || row.saved === true || row.item?.saved === true ? ' missing' : ''}${row.kind === 'footer' ? ' footer' : ''}`}
+              title={row.item?.unavailable !== undefined ? unavailableReason(row.item.unavailable) : row.item?.description}
+              className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true || row.saved === true || row.item?.saved === true ? ' missing' : ''}${row.kind === 'footer' ? ' footer' : ''}${isUnavailableRow(row) ? ' unavailable' : ''}`}
               style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
                 transform: `translateY(${virtual.start}px)` }}
               onMouseDown={event => event.preventDefault()}
@@ -292,6 +294,8 @@ function OptionBody(props: { row: ComboboxRow; emptyLabel: string; missingLabel:
       <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : row.saved === true || item?.saved === true ? ` (${props.savedLabel})` : ''}</span>
       {meta.length > 0 && <span className="model-combobox-meta">{meta.join(' · ')}</span>}
     </span>
-    {name !== row.id && <span className="model-combobox-id">{row.id}</span>}
+    {item?.unavailable !== undefined
+      ? <span className="model-combobox-id model-combobox-reason">{unavailableReason(item.unavailable)}</span>
+      : name !== row.id && <span className="model-combobox-id">{row.id}</span>}
   </span>;
 }

@@ -10,7 +10,16 @@
 import type { ChatItem, ContextUsage, ProfileSwitchRecord, Session } from '@sessionplane/protocol';
 import { presetById } from '@sessionplane/protocol';
 
-import { SPEND_TITLE, contextMeterText, readCostUsd, spendText } from './ComposerToolbar.js';
+import {
+  SPEND_TITLE,
+  contextMeterText,
+  copilotUsageTitle,
+  creditsChipText,
+  creditsText,
+  readCopilotUsage,
+  readCostUsd,
+  spendText,
+} from './ComposerToolbar.js';
 
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
@@ -184,6 +193,7 @@ export function SessionHeader(props: SessionHeaderProps): JSX.Element {
   const elapsed = elapsedMs(props.items);
   const changes = changesSummary(session, props.items);
   const costUsd = readCostUsd(session);
+  const copilotUsage = readCopilotUsage(session);
 
   return (
     <span className="meta session-metrics">
@@ -231,6 +241,11 @@ export function SessionHeader(props: SessionHeaderProps): JSX.Element {
       {costUsd !== undefined && (
         <span className="metric-spend" title={SPEND_TITLE} aria-label={SPEND_TITLE}>
           {spendText(costUsd)}
+        </span>
+      )}
+      {copilotUsage !== undefined && (
+        <span className="metric-credits" title={copilotUsageTitle(copilotUsage)}>
+          {costUsd !== undefined ? creditsChipText(copilotUsage) : creditsText(copilotUsage.credits)}
         </span>
       )}
       {session?.gitBranch !== undefined && (

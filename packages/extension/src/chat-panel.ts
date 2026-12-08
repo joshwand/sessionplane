@@ -235,7 +235,7 @@ export interface SessionProfileAccess {
   persistProfile?(sessionId: string, profileId: string | null): Promise<void>;
 }
 
-/** One composer model row per catalog entry, carrying context length and pricing when known. */
+/** One composer model row per catalog entry, carrying context length, pricing and unavailability when known. */
 function composerModelRows(catalog: readonly ModelCatalogEntry[]): RpcRequestMap['models.list']['result']['models'] {
   return catalog.map((entry) => ({
     value: entry.id,
@@ -243,6 +243,7 @@ function composerModelRows(catalog: readonly ModelCatalogEntry[]): RpcRequestMap
     description: entry.canonical,
     ...(entry.contextLength === undefined ? {} : { contextLength: entry.contextLength }),
     ...(entry.pricing === undefined ? {} : { pricing: entry.pricing }),
+    ...(entry.unavailable === undefined ? {} : { unavailable: entry.unavailable }),
   }));
 }
 

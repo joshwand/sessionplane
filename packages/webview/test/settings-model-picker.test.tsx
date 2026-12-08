@@ -168,3 +168,29 @@ describe('ModelPicker', () => {
     expect(p.onChange).not.toHaveBeenCalled();
   });
 });
+
+describe('ModelPicker Copilot catalog', () => {
+  const copilotCatalog = [
+    { id: 'gpt-5', canonical: 'gpt-5', displayName: 'GPT 5', pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 5, credits: { inputPerMillionTokens: 100, outputPerMillionTokens: 500 } } },
+    { id: 'locked-model', canonical: 'locked-model', displayName: 'Locked', unavailable: { code: 'policy_disabled', message: 'Disabled by your organization' } },
+    { id: 'coded-model', canonical: 'coded-model', unavailable: { code: 'not_entitled' } },
+  ];
+  it('shows unavailable entries greyed in the combobox with their reason and does not select them', () => {
+    const p = props({ value: 'gpt-5', catalog: copilotCatalog });
+    render(<ModelPicker {...p} />);
+    expect(screen.queryByRole('group', { name: 'Unavailable models' })).toBeNull();
+    open();
+    const locked = screen.getAllByRole('option').find(option => option.textContent?.includes('Locked'));
+    const coded = screen.getAllByRole('option').find(option => option.textContent?.includes('not_entitled'));
+    expect(locked?.getAttribute('aria-disabled')).toBe('true');
+    expect(locked?.textContent).toContain('Disabled by your organization');
+    expect(coded?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(locked as HTMLElement);
+    expect(p.onChange).not.toHaveBeenCalled();
+  });
+  it('shows credits beside USD prices in the option row', () => {
+    render(<ModelPicker {...props({ value: 'vendor/alpha', catalog: copilotCatalog })} />);
+    open();
+    expect(optionTexts().some(text => text.includes('$1 / $5 per M') && text.includes('100 / 500 credits'))).toBe(true);
+  });
+});
