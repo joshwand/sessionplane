@@ -273,8 +273,8 @@ On the TASK-159.5 integration branch, not yet merged into the feature branch.
   `daemon/src/discovery/copilot.ts` (`createCopilotDiscoveryAdapter`) serves `models.discover`
   for the `copilot-proxy` transport without a credential: dashed IDs, `pricingFromCredits`
   (USD at $0.01 per credit plus the credit prices), enabled models first, then unavailable
-  ones. Disabled and refused models are shown greyed and unselectable in the composer
-  picker; the settings screen lists them in a separate "Unavailable models" group.
+  ones. Disabled and refused models are shown greyed and unselectable, with the reason, in
+  both the composer picker and the settings screen picker (the same combobox).
 - Refusals: a 400 `model_not_available_for_integrator` fires the proxy's `onModelRefused`,
   and the client records the model on its token-hash cache entry (cleared with that entry,
   so on token change, 401/403 or daemon restart). Refused models come back from

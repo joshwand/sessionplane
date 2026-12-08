@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-08T14:48:23Z'
+updated_date: '2026-12-08T14:56:01Z'
 labels:
   - copilot
   - models
@@ -74,6 +74,8 @@ Revised decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30, after the /models probe
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Daemon increments integrated on task-159.5-integration: CAPI client and proxy hooks 662a5b9 (credit prices from /models billing, policy-disabled and integrator-refused marking with a per-token refusal store and catalogRevision, onUsage and onModelRefused, usage deleted on revoke, slot fallback); usage store 579ef43 (copilot-usage.json in the daemon state dir, debounced atomic writes); discovery adapter f9e6a49 (createCopilotDiscoveryAdapter, unavailable carried through discovery, cacheScope); server wiring 108cc0a (adapter registered, models.discover schema accepts the Copilot profile, usage persisted and on the session summary, Copilot run spend = credits x $0.01 with the SDK estimate ignored, refused models passed to slot fallback). Orchestrator full run on the integration branch: protocol 99, session-view 75, transcript 259, webview 1217, extension 818, daemon 1538 passed with 1 failure (model-shortlist.test.ts profiled resume, ENOTEMPTY removing its temp dir in teardown) that passed in 3 solo runs and 2 full daemon reruns (1539 passed); not diagnosed; typecheck clean. Known gap: usage keyed by session id is not migrated if a session id changes mid-run. Live check in an isolated VS Code on macOS started with a VSIX from the integration branch.
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Live check in an isolated VS Code on macOS (VSIX from task-159.5-integration, VS Code GitHub sign-in, individual plan). User checked the picker, credits display and settings screen and reported it looks good. Orchestrator artifact checks: copilot-usage.json in the isolated daemon state dir holds one session with 1 request, 10 input, 66 output and 20338 cache-creation tokens and 2.57625 credits, which equals the /models Haiku 4.5 prices exactly (10x100 + 66x500 + 20338x125 credits per million; cache write at 1.25x input); no GitHub token strings in the state dir. Not evidenced: the daemon log shows a single daemon start (14:46:39Z) before the turn and none after, so the usage-survives-restart check was not exercised live (covered by the server-level restart test only); no model refusal was logged, so integrator-refusal marking is covered by unit tests only.
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Settings picker now greys unavailable models in place like the composer (cdfad95, merged into task-159.5-integration). Orchestrator full run on the integration branch after that merge: protocol 99, session-view 75, transcript 259, webview 1217, daemon 1539 passed and 5 skipped, extension 818; typecheck clean; no failures. User approved merging into feature/task-159-copilot-inference and closing; the merge command was blocked by the executor's permission check, so the merge is pending.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
