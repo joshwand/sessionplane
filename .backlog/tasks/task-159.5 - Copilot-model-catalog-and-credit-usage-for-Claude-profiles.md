@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-07T06:49:04Z'
+updated_date: '2026-12-08T05:19:12Z'
 labels:
   - copilot
   - models
@@ -60,6 +60,8 @@ Increments:
 Order: 1 and 2, then 3 with 6, 7, 8 alongside, then 4, then 5, then 9.
 
 User decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30): 1 disabled and integrator-refused models shown greyed with reason, not selectable; 2 credits beside the spend chip in composer and session header, token counts in tooltip, model prices in USD with credits; 3 Copilot session spend is credits x $0.01, the SDK estimate ignored for copilot-proxy runs; 4 per-session Copilot usage PERSISTED to disk across daemon restarts (changes plan step 5); 5 slot overrides naming unavailable models fall back to the first enabled model of the family, settings screen offers enabled models plus other; 6 prices from GitHub's published credit table only (no /models billing or learned prices); 7 run the live /models probe. Increments merge into integration branch task-159.5-integration (worktree .claude/worktrees/task-159.5-int), which merges into the feature branch only with user approval.
+
+Revised decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30, after the /models probe): 6 prices come from /models billing.token_prices (replaces the published-table-only choice); disabled reason is the plain "Disabled by your Copilot plan or policy" (not the plan list).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
