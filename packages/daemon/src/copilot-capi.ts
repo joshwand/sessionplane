@@ -32,10 +32,48 @@ export class CopilotApiError extends Error {
     readonly kind: CopilotAvailabilityError,
     message: string,
     readonly status?: number,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'CopilotApiError';
   }
+}
+
+/** Longest error message or cause text written to a log line. */
+const LOG_DETAIL_MAX_CHARS = 300;
+const BEARER_PATTERN = /Bearer\s+\S+/gi;
+const MAX_CAUSE_DEPTH = 5;
+
+function clip(text: string): string {
+  return text.replace(BEARER_PATTERN, 'Bearer [redacted]').slice(0, LOG_DETAIL_MAX_CHARS);
+}
+
+/** The error code and message of the innermost cause in an error's `cause` chain, when there is one. */
+function rootCause(err: unknown): string | undefined {
+  let current: unknown = err instanceof Error ? err.cause : undefined;
+  let found: unknown;
+  for (let depth = 0; current !== undefined && current !== null && depth < MAX_CAUSE_DEPTH; depth++) {
+    found = current;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  if (found === undefined) return undefined;
+  if (!(found instanceof Error)) return clip(String(found));
+  const code = (found as { code?: unknown }).code;
+  return clip(typeof code === 'string' ? `${code}: ${found.message}` : `${found.name}: ${found.message}`);
+}
+
+/**
+ * One-line description of a Copilot failure for daemon.log: kind, HTTP status,
+ * message and underlying cause. It never includes the token or request headers.
+ */
+export function describeCopilotFailure(err: unknown): string {
+  const kind = err instanceof CopilotApiError ? err.kind : 'unavailable';
+  const parts = [`kind=${kind}`];
+  if (err instanceof CopilotApiError && err.status !== undefined) parts.push(`status=${err.status}`);
+  parts.push(`message=${clip(err instanceof Error ? `${err.name}: ${err.message}` : String(err))}`);
+  const cause = rootCause(err);
+  if (cause !== undefined) parts.push(`cause=${cause}`);
+  return parts.join(' ');
 }
 
 export interface CapiModel {
@@ -191,6 +229,7 @@ export class CopilotApiClient {
           return catalog;
         },
         (err: unknown) => {
+          this.log(`copilot model catalog fetch failed: ${describeCopilotFailure(err)}`);
           if (err instanceof CopilotApiError && CAPI_REJECTION_STATUSES.includes(err.status ?? 0)) {
             this.invalidateFor(entry.tokenHash);
           }
@@ -311,9 +350,7 @@ export class CopilotApiClient {
           return next;
         })
         .catch((err: unknown) => {
-          this.log('copilot background discovery refresh failed', {
-            error: err instanceof Error ? err.message : String(err),
-          });
+          this.log(`copilot background discovery refresh failed: ${describeCopilotFailure(err)}`);
         });
     }, delay);
     entry.refreshTimer.unref?.();
@@ -338,7 +375,8 @@ export class CopilotApiClient {
     try {
       return await this.fetchFn(url, { method: 'GET', headers, signal: AbortSignal.timeout(this.requestTimeoutMs) });
     } catch (err) {
-      throw new CopilotApiError('unavailable', `Copilot request failed: ${err instanceof Error ? err.name : 'error'}`);
+      const detail = err instanceof Error ? `${err.name}: ${err.message}` : 'error';
+      throw new CopilotApiError('unavailable', `Copilot request failed: ${clip(detail)}`, undefined, err);
     }
   }
 }
