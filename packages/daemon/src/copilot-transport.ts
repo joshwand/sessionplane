@@ -4,9 +4,9 @@
 
 import type { ProfileSlotModels } from '@sessionplane/protocol';
 
-import { CopilotApiError, type CapiModel } from './copilot-capi.js';
+import { CopilotApiError, type CapiModel, type RefusedModel } from './copilot-capi.js';
 import type { CopilotInferenceService } from './copilot-inference.js';
-import { createCopilotProxy, type CopilotListedModel, type CopilotProxy, type CopilotProxyOptions } from './copilot-proxy.js';
+import { createCopilotProxy, type CopilotUsageDelta, type CopilotListedModel, type CopilotProxy, type CopilotProxyOptions } from './copilot-proxy.js';
 
 /** How long the proxy stays open after the last Copilot runner stops. */
 export const COPILOT_PROXY_LINGER_MS = 60_000;
@@ -55,16 +55,31 @@ export function copilotModelEnv(
   catalog: readonly CapiModel[],
   slots: ProfileSlotModels | undefined,
   primaryModel: string | undefined,
+  log?: (message: string) => void,
+  refused: readonly RefusedModel[] = [],
 ): Record<string, string> {
   const env: Record<string, string> = {};
   const firstEnabled = (family: CopilotModelFamily): string | undefined =>
     catalog.find((model) => model.enabled && claudeFamilyOf(model.id) === family)?.id;
-  const chosen: Partial<Record<keyof typeof SLOT_ENV, string | undefined>> = {
-    opus: slots?.opus ?? firstEnabled('opus'),
-    sonnet: slots?.sonnet ?? firstEnabled('sonnet'),
-    haiku: slots?.haiku ?? firstEnabled('haiku'),
+  const unavailableIds = new Set([...catalog.filter((model) => !model.enabled).map((model) => model.id), ...refused.map((model) => model.id)]);
+  /** An override naming an unavailable model gives way to the first enabled model of the slot's family. */
+  const pick = (slot: string, family: CopilotModelFamily, override: string | undefined): string | undefined => {
+    if (override === undefined || override === '') return override ?? firstEnabled(family);
+    if (!unavailableIds.has(override)) return override;
+    const fallback = firstEnabled(family);
+    log?.(`copilot slot ${slot} names unavailable model ${override}; using ${fallback ?? 'no model'}`);
+    return fallback;
   };
-  chosen.smallFast = slots?.smallFast ?? chosen.haiku ?? primaryModel;
+  const chosen: Partial<Record<keyof typeof SLOT_ENV, string | undefined>> = {
+    opus: pick('opus', 'opus', slots?.opus),
+    sonnet: pick('sonnet', 'sonnet', slots?.sonnet),
+    haiku: pick('haiku', 'haiku', slots?.haiku),
+  };
+  const smallFast = slots?.smallFast;
+  chosen.smallFast =
+    smallFast !== undefined && smallFast !== '' && unavailableIds.has(smallFast)
+      ? (log?.(`copilot slot smallFast names unavailable model ${smallFast}; using the haiku choice`), chosen.haiku ?? primaryModel)
+      : (smallFast ?? chosen.haiku ?? primaryModel);
   for (const slot of Object.keys(SLOT_ENV) as (keyof typeof SLOT_ENV)[]) {
     const id = chosen[slot];
     if (id !== undefined && id !== '') env[SLOT_ENV[slot]] = dashedModelId(id);
@@ -108,6 +123,8 @@ export interface CopilotTransportOptions {
   setTimer?: (fn: () => void, ms: number) => NodeJS.Timeout;
   clearTimer?: (timer: NodeJS.Timeout) => void;
   log?: (message: string) => void;
+  /** Receives each proxied response's usage delta for a session. */
+  onUsage?: (sessionId: string, delta: CopilotUsageDelta) => void;
 }
 
 /** Owns the proxy: starts it on first use, issues and revokes per-session credentials, closes it after a linger. */
@@ -207,6 +224,11 @@ export class CopilotTransport {
         upstream: service.client.upstream(),
         userAgent: this.options.userAgent,
         models: async () => listedModels(await service.client.getCatalog()),
+        onModelRefused: (modelId, code) => {
+          service.client.markRefused(modelId, code);
+          this.options.log?.(`copilot model ${modelId} refused upstream: ${code}`);
+        },
+        ...(this.options.onUsage !== undefined ? { onUsage: (sessionId, delta) => this.options.onUsage?.(sessionId, delta) } : {}),
         ...(this.options.log !== undefined ? { log: (message) => this.options.log?.(message) } : {}),
       });
       await proxy.start();

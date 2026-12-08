@@ -125,7 +125,13 @@ describe('catalog', () => {
     await client.getCatalog();
     expect(a).toEqual([
       { id: 'claude-haiku-4.5', displayName: 'Claude Haiku 4.5', policyState: 'enabled', enabled: true },
-      { id: 'claude-opus-5', displayName: 'Claude Opus 5', policyState: 'disabled', enabled: false },
+      {
+        id: 'claude-opus-5',
+        displayName: 'Claude Opus 5',
+        policyState: 'disabled',
+        enabled: false,
+        unavailable: { code: 'policy-disabled', message: 'Disabled by your Copilot plan or policy' },
+      },
     ]);
     expect(count('/models')).toBe(1);
     expect(seen.find((s) => s.url === '/models')!.headers['x-github-api-version']).toBeDefined();
@@ -150,6 +156,86 @@ describe('catalog', () => {
 
   it('parseCatalog treats a missing policy as enabled', () => {
     expect(parseCatalog([{ id: 'claude-x', supported_endpoints: ['/v1/messages'] }])[0]!.enabled).toBe(true);
+  });
+});
+
+describe('billing prices', () => {
+  const entry = (billing: unknown) => ({ id: 'claude-x', supported_endpoints: ['/v1/messages'], billing });
+
+  it('converts nano-AIU per batch into credits per million tokens', () => {
+    const [m] = parseCatalog([entry({ token_prices: { batch_size: 1_000_000, input_price: 3e9, cache_price: 3e8, output_price: 15e9 } })]);
+    expect(m!.creditPricing).toEqual({ inputPerMillionTokens: 3, outputPerMillionTokens: 15, cacheReadPerMillionTokens: 0.3 });
+  });
+
+  it('scales by batch size', () => {
+    const [m] = parseCatalog([entry({ token_prices: { batch_size: 500_000, input_price: 1e9, output_price: 2e9 } })]);
+    expect(m!.creditPricing).toEqual({ inputPerMillionTokens: 2, outputPerMillionTokens: 4 });
+  });
+
+  it('ignores malformed billing', () => {
+    for (const billing of [
+      undefined,
+      'x',
+      {},
+      { token_prices: 5 },
+      { token_prices: { batch_size: 0, input_price: 1, output_price: 1 } },
+      { token_prices: { batch_size: 1e6, input_price: 'a', output_price: 1 } },
+      { token_prices: { batch_size: 1e6, input_price: -1, output_price: 1 } },
+      { token_prices: { batch_size: 1e6, input_price: 1 } },
+    ]) {
+      expect(parseCatalog([entry(billing)])[0]!.creditPricing).toBeUndefined();
+    }
+  });
+
+  it('drops only a malformed cache price', () => {
+    const [m] = parseCatalog([entry({ token_prices: { batch_size: 1e6, input_price: 1e9, output_price: 2e9, cache_price: 'x' } })]);
+    expect(m!.creditPricing).toEqual({ inputPerMillionTokens: 1, outputPerMillionTokens: 2 });
+  });
+});
+
+describe('refusal store', () => {
+  it('marks a model unavailable, lists it, and bumps the revision once per new refusal', async () => {
+    await client.getCatalog();
+    const r0 = client.catalogRevision();
+    client.markRefused('claude-haiku-4.5', 'model_not_available_for_integrator');
+    const r1 = client.catalogRevision();
+    expect(r1).not.toBe(r0);
+    client.markRefused('claude-haiku-4.5', 'model_not_available_for_integrator');
+    expect(client.catalogRevision()).toBe(r1);
+    const haiku = (await client.getCatalog()).find((m) => m.id === 'claude-haiku-4.5')!;
+    expect(haiku.enabled).toBe(false);
+    expect(haiku.unavailable?.code).toBe('model_not_available_for_integrator');
+    client.markRefused('claude-ghost', 'model_not_available_for_integrator');
+    expect(client.refusedModels().map((m) => m.id)).toEqual(['claude-haiku-4.5', 'claude-ghost']);
+    expect(count('/models')).toBe(1);
+  });
+
+  it('is cleared when the token changes', async () => {
+    await client.getCatalog();
+    client.markRefused('claude-haiku-4.5', 'model_not_available_for_integrator');
+    const before = client.catalogRevision();
+    holder.set('tok-2');
+    expect(client.catalogRevision()).not.toBe(before);
+    const catalog = await client.getCatalog();
+    expect(catalog.find((m) => m.id === 'claude-haiku-4.5')!.enabled).toBe(true);
+    expect(client.refusedModels()).toEqual([]);
+  });
+
+  it('bumps the revision on the first catalog fetch and keeps refusals across a discovery refresh', async () => {
+    await client.getBaseUrl();
+    const r0 = client.catalogRevision();
+    await client.getCatalog();
+    expect(client.catalogRevision()).not.toBe(r0);
+    client.markRefused('claude-ghost', 'model_not_available_for_integrator');
+    clock += 31 * 60 * 1000;
+    await client.getBaseUrl();
+    expect(count('/copilot_internal/user')).toBe(2);
+    expect(client.refusedModels().map((m) => m.id)).toEqual(['claude-ghost']);
+  });
+
+  it('ignores a refusal when no entry is cached', () => {
+    client.markRefused('claude-x', 'c');
+    expect(client.refusedModels()).toEqual([]);
   });
 });
 

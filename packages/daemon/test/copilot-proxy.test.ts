@@ -10,6 +10,7 @@ import {
   GITHUB_API_VERSION,
   createCopilotProxy,
   type CopilotProxy,
+  type CopilotUsageDelta,
 } from '../src/copilot-proxy.js';
 
 const TOKEN = 'gh-token-123';
@@ -281,6 +282,94 @@ describe('usage capture', () => {
     expect(res.text).toBe(payload);
     expect(proxy.getUsage('s1')).toMatchObject({ inputTokens: 3, outputTokens: 4, totalNanoAiu: 700 });
     expect(proxy.getUsage('unknown').totalNanoAiu).toBe(0);
+  });
+});
+
+describe('usage and refusal callbacks', () => {
+  const usages: { sessionId: string; delta: CopilotUsageDelta }[] = [];
+  const refusals: { modelId: string; code: string }[] = [];
+
+  beforeEach(async () => {
+    usages.length = 0;
+    refusals.length = 0;
+    await proxy.stop();
+    proxy = createCopilotProxy({
+      upstream: { getBaseUrl: () => upstreamBase, getToken: () => TOKEN },
+      userAgent: UA,
+      onUsage: (sessionId, delta) => usages.push({ sessionId, delta }),
+      onModelRefused: (modelId, code) => refusals.push({ modelId, code }),
+    });
+    proxyPort = await proxy.start();
+    credential = proxy.issueCredential('s1');
+  });
+
+  it('fires onUsage once per streaming response with credits from nano-AIU', async () => {
+    respond = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(START + messageDelta({ copilot_usage: { total_nano_aiu: 2_500_000_000 } }) + STOP);
+    };
+    await call({ body: '{"stream":true}' });
+    expect(usages).toEqual([
+      {
+        sessionId: 's1',
+        delta: { credits: 2.5, requests: 1, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheCreationTokens: 0 },
+      },
+    ]);
+  });
+
+  it('fires onUsage for a non-streaming response', async () => {
+    respond = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          usage: { input_tokens: 3, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 1 },
+          copilot_usage: { total_nano_aiu: 500_000_000 },
+        }),
+      );
+    };
+    await call({});
+    expect(usages).toEqual([
+      { sessionId: 's1', delta: { credits: 0.5, requests: 1, inputTokens: 3, outputTokens: 4, cacheReadTokens: 2, cacheCreationTokens: 1 } },
+    ]);
+  });
+
+  it('does not fire onUsage for an upstream error', async () => {
+    respond = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end('{}');
+    };
+    await call({});
+    expect(usages).toEqual([]);
+  });
+
+  it('fires onModelRefused with the requested model on a 400 carrying the integrator code', async () => {
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'model_not_available_for_integrator', message: 'no' } }));
+    };
+    const res = await call({ body: '{"model":"claude-opus-9"}' });
+    expect(res.status).toBe(400);
+    expect(refusals).toEqual([{ modelId: 'claude-opus-9', code: 'model_not_available_for_integrator' }]);
+  });
+
+  it('ignores other 400 codes', async () => {
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'invalid_request', message: 'no' } }));
+    };
+    await call({});
+    expect(refusals).toEqual([]);
+  });
+
+  it('deletes a session usage entry on revokeSession', async () => {
+    respond = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ usage: { input_tokens: 3, output_tokens: 4 }, copilot_usage: { total_nano_aiu: 700 } }));
+    };
+    await call({});
+    expect(proxy.getUsage('s1').requests).toBe(1);
+    proxy.revokeSession('s1');
+    expect(proxy.getUsage('s1').requests).toBe(0);
   });
 });
 

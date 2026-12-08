@@ -10,6 +10,10 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 
+import { creditsFromNanoAiu, type CopilotSessionUsage as CopilotUsageDelta } from '@sessionplane/protocol';
+
+export type { CopilotUsageDelta };
+
 export const LOOPBACK_HOST = '127.0.0.1';
 export const GITHUB_API_VERSION_HEADER = 'X-GitHub-Api-Version';
 export const GITHUB_API_VERSION = '2026-01-09';
@@ -100,6 +104,10 @@ export interface CopilotProxyOptions {
   userAgent: string;
   headerTimeoutMs?: number;
   log?: (message: string, fields?: Record<string, unknown>) => void;
+  /** Called once per successful /v1/messages response with that response's usage. */
+  onUsage?: (sessionId: string, delta: CopilotUsageDelta) => void;
+  /** Called when upstream refuses a requested model with `model_not_available_for_integrator`. */
+  onModelRefused?: (modelId: string, code: string) => void;
 }
 
 export interface CopilotSessionUsage {
@@ -241,7 +249,20 @@ function absorbUsage(r: ResponseUsage, event: unknown): void {
   }
 }
 
-function commitUsage(target: CopilotSessionUsage, r: ResponseUsage): void {
+/** The usage one response added, in the protocol's session usage shape. */
+function usageDeltaOf(r: ResponseUsage): CopilotUsageDelta {
+  return {
+    credits: creditsFromNanoAiu(r.nanoAiu),
+    requests: 1,
+    inputTokens: r.input,
+    outputTokens: r.output,
+    cacheReadTokens: r.cacheRead,
+    cacheCreationTokens: r.cacheCreation,
+  };
+}
+
+function commitUsage(target: CopilotSessionUsage, r: ResponseUsage, onDelta?: (delta: CopilotUsageDelta) => void): void {
+  onDelta?.(usageDeltaOf(r));
   if (!r.seen) return;
   target.inputTokens += r.input;
   target.outputTokens += r.output;
@@ -249,6 +270,22 @@ function commitUsage(target: CopilotSessionUsage, r: ResponseUsage): void {
   target.cacheCreationInputTokens += r.cacheCreation;
   target.totalNanoAiu += r.nanoAiu;
   if (r.copilot) target.lastCopilotUsage = r.copilot;
+}
+
+/** Upstream error code that marks a model the integrator may not use. */
+export const MODEL_REFUSED_CODE = 'model_not_available_for_integrator';
+
+function errorCodeOf(text: string): string | undefined {
+  const parsed = parseJson(text);
+  if (!isRecord(parsed)) return undefined;
+  const error = parsed['error'];
+  if (!isRecord(error)) return undefined;
+  return typeof error['code'] === 'string' ? error['code'] : undefined;
+}
+
+function requestedModelOf(body: Buffer): string | undefined {
+  const parsed = parseJson(body.toString('utf8'));
+  return isRecord(parsed) && typeof parsed['model'] === 'string' ? parsed['model'] : undefined;
 }
 
 function parseJson(text: string): unknown {
@@ -417,6 +454,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     upstreamRes: Response,
     res: http.ServerResponse,
     sessionUsage: CopilotSessionUsage,
+    onDelta: (delta: CopilotUsageDelta) => void,
     aborted: () => boolean,
   ): Promise<void> {
     res.writeHead(
@@ -492,7 +530,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
       lost = true;
       log('copilot proxy stream failed', { error: err instanceof Error ? err.message : String(err) });
     }
-    commitUsage(sessionUsage, responseUsage);
+    commitUsage(sessionUsage, responseUsage, onDelta);
     if (aborted()) return;
     if (!sawStop && !sawUpstreamError) {
       if (sawDone && !lost) log('copilot proxy stream ended with [DONE] before message_stop');
@@ -583,22 +621,27 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
         if (upstreamRes.status === 400) {
           const betas = betaNamesIn(text, typeof req.headers['anthropic-beta'] === 'string' ? req.headers['anthropic-beta'] : undefined);
           if (betas.length > 0) log('copilot proxy 400 names anthropic-beta values', { requestId, betas });
+          if (options.onModelRefused !== undefined && errorCodeOf(text) === MODEL_REFUSED_CODE) {
+            const modelId = requestedModelOf(body);
+            if (modelId !== undefined) options.onModelRefused(modelId, MODEL_REFUSED_CODE);
+          }
         }
         res.writeHead(upstreamRes.status, passthroughHeaders(upstreamRes, { 'content-type': 'application/json' }));
         res.end(convertErrorBody(upstreamRes.status, text));
         return;
       }
+      const onDelta = (delta: CopilotUsageDelta): void => options.onUsage?.(sessionId, delta);
       if (route === ROUTE_MESSAGES) usage.requests += 1;
       const contentType = upstreamRes.headers.get('content-type') ?? 'application/json';
       if (contentType.startsWith('text/event-stream')) {
-        await relayStream(upstreamRes, res, usage, () => clientGone);
+        await relayStream(upstreamRes, res, usage, route === ROUTE_MESSAGES ? onDelta : () => undefined, () => clientGone);
         return;
       }
       const text = await upstreamRes.text();
       if (route === ROUTE_MESSAGES) {
         const r = newResponseUsage();
         absorbUsage(r, parseJson(text));
-        commitUsage(usage, r);
+        commitUsage(usage, r, onDelta);
       }
       res.writeHead(upstreamRes.status, passthroughHeaders(upstreamRes, { 'content-type': contentType }));
       res.end(text);
@@ -705,6 +748,7 @@ export function createCopilotProxy(options: CopilotProxyOptions): CopilotProxy {
     },
     revokeSession(sessionId) {
       for (const [credential, id] of credentials) if (id === sessionId) credentials.delete(credential);
+      usageBySession.delete(sessionId);
     },
     getUsage(sessionId) {
       return { ...(usageBySession.get(sessionId) ?? emptyUsage()) };

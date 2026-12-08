@@ -75,10 +75,10 @@ describe('copilotModelEnv', () => {
   });
 
   it('prefers the profile slot model over the catalog default', () => {
-    const env = copilotModelEnv(CATALOG, { sonnet: 'claude-sonnet-5.5', haiku: 'claude-haiku-5.5', opus: 'claude-opus-5' }, undefined);
+    const env = copilotModelEnv(CATALOG, { sonnet: 'claude-sonnet-5.5', haiku: 'claude-haiku-5.5', opus: 'claude-opus-6' }, undefined);
     expect(env['ANTHROPIC_DEFAULT_SONNET_MODEL']).toBe('claude-sonnet-5-5');
     expect(env['ANTHROPIC_DEFAULT_HAIKU_MODEL']).toBe('claude-haiku-5-5');
-    expect(env['ANTHROPIC_DEFAULT_OPUS_MODEL']).toBe('claude-opus-5');
+    expect(env['ANTHROPIC_DEFAULT_OPUS_MODEL']).toBe('claude-opus-6');
     expect(env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('claude-haiku-5-5');
   });
 
@@ -96,6 +96,38 @@ describe('copilotModelEnv', () => {
   it('ignores disabled models when picking defaults', () => {
     const env = copilotModelEnv([model('claude-haiku-4.5', false), model('claude-haiku-5.5')], undefined, undefined);
     expect(env['ANTHROPIC_DEFAULT_HAIKU_MODEL']).toBe('claude-haiku-5-5');
+  });
+});
+
+describe('copilotModelEnv unavailable slot overrides', () => {
+  it('falls back to the first enabled model of the family for a disabled override and logs it', () => {
+    const logs: string[] = [];
+    const env = copilotModelEnv(CATALOG, { opus: 'claude-opus-5', sonnet: 'claude-sonnet-5', haiku: 'claude-haiku-5.5' }, undefined, (m) => logs.push(m));
+    expect(env['ANTHROPIC_DEFAULT_OPUS_MODEL']).toBeUndefined();
+    expect(env['ANTHROPIC_DEFAULT_SONNET_MODEL']).toBe('claude-sonnet-5');
+    expect(env['ANTHROPIC_DEFAULT_HAIKU_MODEL']).toBe('claude-haiku-5-5');
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('claude-opus-5');
+  });
+
+  it('replaces a refused override, including one absent from the catalog', () => {
+    const logs: string[] = [];
+    const refused = [
+      { id: 'claude-sonnet-5.5', unavailable: { code: 'model_not_available_for_integrator' } },
+      { id: 'claude-haiku-9', unavailable: { code: 'model_not_available_for_integrator' } },
+    ];
+    const env = copilotModelEnv(CATALOG, { sonnet: 'claude-sonnet-5.5', haiku: 'claude-haiku-9', smallFast: 'claude-haiku-9' }, undefined, (m) => logs.push(m), refused);
+    expect(env['ANTHROPIC_DEFAULT_SONNET_MODEL']).toBe('claude-sonnet-5');
+    expect(env['ANTHROPIC_DEFAULT_HAIKU_MODEL']).toBe('claude-haiku-4-5');
+    expect(env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('claude-haiku-4-5');
+    expect(logs).toHaveLength(3);
+  });
+
+  it('keeps an available override without logging', () => {
+    const logs: string[] = [];
+    const env = copilotModelEnv(CATALOG, { sonnet: 'claude-sonnet-5.5' }, undefined, (m) => logs.push(m));
+    expect(env['ANTHROPIC_DEFAULT_SONNET_MODEL']).toBe('claude-sonnet-5-5');
+    expect(logs).toEqual([]);
   });
 });
 
@@ -340,6 +372,41 @@ describe('CopilotTransport lifecycle', () => {
     await transport.prepare();
     expect(await proxies[0]?.options.models?.()).toEqual(listedModels(CATALOG));
     expect(listedModels(CATALOG).map((m) => m.id)).toEqual(['claude-haiku-4-5', 'claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-5-5']);
+  });
+
+  it('wires refusals to the client and passes usage through', async () => {
+    const refused: string[] = [];
+    const usages: string[] = [];
+    const service = {
+      holder: new GitHubCredentialHolder(),
+      client: {
+        getCatalog: async () => CATALOG,
+        markRefused: (id: string, code: string) => refused.push(id + ':' + code),
+        upstream: () => ({ getBaseUrl: () => 'x', getToken: () => 't' }),
+      },
+    };
+    service.holder.set('t');
+    const proxies: FakeProxy[] = [];
+    const transport = new CopilotTransport(service as never, {
+      userAgent: 'ua',
+      onUsage: (sessionId, delta) => usages.push(`${sessionId}:${delta.credits}`),
+      createProxy: (o) => {
+        const p = fakeProxy(o);
+        proxies.push(p);
+        return p;
+      },
+    });
+    await transport.prepare();
+    proxies[0]!.options.onModelRefused?.('claude-sonnet-5', 'model_not_available_for_integrator');
+    expect(refused).toEqual(['claude-sonnet-5:model_not_available_for_integrator']);
+    proxies[0]!.options.onUsage?.('s9', { credits: 1.5, requests: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 });
+    expect(usages).toEqual(['s9:1.5']);
+    await transport.dispose();
+  });
+
+  it('listedModels excludes unavailable models', () => {
+    const catalog: CapiModel[] = [model('claude-haiku-4.5'), { ...model('claude-sonnet-5'), enabled: false, unavailable: { code: 'model_not_available_for_integrator' } }];
+    expect(listedModels(catalog).map((m) => m.id)).toEqual(['claude-haiku-4-5']);
   });
 
   it('refuses with the flag off, naming the variable, before starting a proxy', async () => {
