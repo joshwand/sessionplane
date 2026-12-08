@@ -2,7 +2,7 @@
   "name": "sessionplane",
   "displayName": "SessionPlane for Visual Studio Code",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "joshwand",
   "license": "MIT",
   "repository": {
@@ -411,7 +411,10 @@
         },
         "sessionplane.copilotInference.tokenSource": {
           "type": "string",
-          "enum": ["vscode", "gh"],
+          "enum": [
+            "vscode",
+            "gh"
+          ],
           "enumDescriptions": [
             "Use VS Code's GitHub sign-in (read:user and user:email scopes). VS Code asks for your consent.",
             "Run `gh auth token` and use the GitHub CLI's token. That token usually carries broader scopes (such as repo and workflow) than this feature needs."
