@@ -12,7 +12,7 @@ By default a session uses whatever authentication the Claude or Codex CLI alread
 
 The `anthropic` profile serves the Claude harness only, since Anthropic speaks the Messages API and not the OpenAI-compatible wire format Codex needs.
 
-A fourth profile, `github-copilot` ("GitHub Copilot (unofficial)"), runs Claude sessions on your GitHub Copilot plan. It is off until you turn it on; see [GitHub Copilot (unofficial)](#github-copilot-unofficial).
+A fourth profile, `github-copilot` ("GitHub Copilot (unofficial)"), runs Claude Code sessions on GitHub Copilot inference billed to your Copilot plan. It is off until you turn it on; see [Claude Code: GitHub Copilot inference (unofficial)](#claude-code-github-copilot-inference-unofficial).
 
 ## Setting one up
 
@@ -33,7 +33,7 @@ Both settings are window-scoped, so a workspace `.vscode/settings.json` can over
 
 The profile is bound at session creation and recorded per session, so a restarted session re-resolves the same profile. Changing the setting affects new sessions, not running ones.
 
-## GitHub Copilot (unofficial)
+## Claude Code: GitHub Copilot inference (unofficial)
 
 The `github-copilot` profile keeps the Claude agent (its tools, transcripts and permissions) and sends the model requests to GitHub Copilot instead of Anthropic, so the turns are billed to your Copilot plan. You need a GitHub account with Copilot. No Anthropic key is involved.
 
