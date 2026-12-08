@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { isValidContextLength, parseModelPricing, withCatalogOverrides, type ModelPricing, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@sessionplane/protocol';
+import { isValidContextLength, parseModelPricing, withCatalogOverrides, type ModelPricing, type ModelUnavailable, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@sessionplane/protocol';
 
 /** How long a fetched catalog is reused before a lookup refetches it. */
 export const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -41,6 +41,8 @@ export interface DiscoveredCatalogEntry {
   contextLength?: number;
   /** Token prices in USD, when the provider reports valid input and output prices. */
   pricing?: ModelPricing;
+  /** Set when the provider lists the model but it cannot be used. */
+  unavailable?: ModelUnavailable;
 }
 
 /**
@@ -73,6 +75,12 @@ export interface CatalogDiscoveryAdapter {
   handles(profile: ProviderProfile): boolean;
   /** Whether a fetch call needs a credential. When true and none is available, the adapter is never called. */
   readonly requiresCredential: boolean;
+  /**
+   * Extra value folded into the cache key, for state outside the profile and
+   * credential that changes what the adapter would return (for example a
+   * revision counter). A different value forces a refetch.
+   */
+  cacheScope?(profile: ProviderProfile): string | number;
   /**
    * Fetch the live catalog for `profile`. `credential` is the resolved
    * secret/environment value (see resolveCredential in provider-profile.ts),
@@ -157,7 +165,7 @@ export class ModelDiscoveryService {
       }
       // Hash all request-affecting configuration and the complete credential. Never
       // persist keys or catalogs; configuration changes cannot reuse another endpoint.
-      const cacheKey = createHash('sha256').update(JSON.stringify([adapter.name, profile, credential ?? null])).digest('hex');
+      const cacheKey = createHash('sha256').update(JSON.stringify([adapter.name, profile, credential ?? null, adapter.cacheScope?.(profile) ?? null])).digest('hex');
       const cached = this.cache.get(cacheKey);
       if (!refresh && cached && this.clock() - cached.fetchedAt < this.ttlMs) {
         return { profile: mergeDiscoveredCatalog(profile, cached.entries), source: 'cached' };
@@ -212,21 +220,24 @@ export class ModelDiscoveryService {
 }
 
 /**
- * Context length and pricing for a merged entry. Each field is decided
+ * Context length, pricing and availability for a merged entry. Context length and pricing is decided
  * independently: the discovered entry's valid value wins, and the existing
  * profile entry's valid value fills in only when the discovered entry has none.
- * Malformed values on either side are ignored.
+ * Malformed values on either side are ignored. Availability comes only from
+ * the discovered entry.
  */
 function discoveredMetadata(
   shipped: ModelCatalogEntry | undefined,
   entry: DiscoveredCatalogEntry,
-): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
+): Pick<ModelCatalogEntry, 'contextLength' | 'pricing' | 'unavailable'> {
   const contextLength = isValidContextLength(entry.contextLength) ? entry.contextLength
     : isValidContextLength(shipped?.contextLength) ? shipped?.contextLength : undefined;
   const pricing = parseModelPricing(entry.pricing) ?? parseModelPricing(shipped?.pricing);
   return {
     ...(contextLength !== undefined ? { contextLength } : {}),
     ...(pricing !== undefined ? { pricing } : {}),
+    // Live data decides availability; a saved marker never outlives it.
+    ...(entry.unavailable !== undefined ? { unavailable: entry.unavailable } : {}),
   };
 }
 

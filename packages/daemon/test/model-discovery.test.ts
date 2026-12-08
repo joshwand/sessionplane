@@ -333,3 +333,40 @@ describe('detailed discovery states', () => {
     expect(await service.resolveCatalogDetailed(base, 'key')).toMatchObject({ error: 'timeout', source: 'fallback' });
   });
 });
+
+describe('unavailable models and cacheScope', () => {
+  const POLICY = { code: 'policy-disabled', message: 'Disabled' };
+
+  it('carries a live unavailable marker into the merged catalog for new and known ids', () => {
+    const base = profile({ id: 'p', catalog: [{ id: 'p/opus', canonical: 'claude-opus-4.1' }] });
+    const merged = mergeDiscoveredCatalog(base, [
+      { id: 'p/opus', unavailable: POLICY },
+      { id: 'p/new', unavailable: POLICY },
+    ]);
+    expect(merged.catalog.find((entry) => entry.id === 'p/opus')?.unavailable).toEqual(POLICY);
+    expect(merged.catalog.find((entry) => entry.id === 'p/new')?.unavailable).toEqual(POLICY);
+  });
+
+  it('drops a saved unavailable marker when the live entry has none', () => {
+    const base = profile({
+      id: 'p',
+      catalog: [{ id: 'p/opus', canonical: 'claude-opus-4.1', unavailable: POLICY }],
+    });
+    const merged = mergeDiscoveredCatalog(base, [{ id: 'p/opus' }]);
+    expect(merged.catalog.find((entry) => entry.id === 'p/opus')).not.toHaveProperty('unavailable');
+  });
+
+  it('refetches when the adapter cache scope changes', async () => {
+    const base = profile({ id: 'fake-provider' });
+    let scope = 1;
+    const adapter = { ...fakeAdapter({ fetch: async () => [{ id: 'fake-provider/new' }] }), cacheScope: () => scope };
+    const service = new ModelDiscoveryService();
+    service.registerAdapter(adapter);
+    await service.resolveCatalog(base, undefined);
+    await service.resolveCatalog(base, undefined);
+    expect(adapter.fetch).toHaveBeenCalledTimes(1);
+    scope = 2;
+    await service.resolveCatalog(base, undefined);
+    expect(adapter.fetch).toHaveBeenCalledTimes(2);
+  });
+});
