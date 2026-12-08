@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:35:29Z'
-updated_date: '2026-12-08T05:19:12Z'
+updated_date: '2026-12-08T05:41:25Z'
 labels:
   - copilot
   - models
@@ -70,6 +70,8 @@ Revised decisions (bfc81fa3-bf67-4dea-81e8-9a92c19e3a30, after the /models probe
 [6d5b6303-e3d9-43ea-923c-f6cf01f0a64a] Scope widened per approved design copilot-claude-transport.md section 9.
 
 [bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Integrated on task-159.5-integration (not yet on the feature branch): protocol types a5722fd (ModelUnavailable, ModelPricing.credits, credit constants and helpers, Session.copilotUsage); extension pass-through 2093b80 (unavailable and credits reach composer rows; Copilot discovery already sends models.discover with the full profile and no credential, now tested); webview composer 2207b0b (greyed unselectable unavailable rows sorted last, credits beside USD prices, credits chip beside spend in composer and header); webview settings ccd3f33 (unavailable models listed separately with reason, slot selects of enabled models with Default and Other). Orchestrator checks after merging: protocol 99 passed; extension 818 passed; webview 1217 passed (one run had a single failure in custom-settings.test.tsx remote scope label, which passed alone and in two further full runs; not diagnosed); typecheck clean. Live /models probe (2026-12-06) found per-model credit prices and plan gating in billing; recorded in the Copilot reference doc; price-source decision re-asked. Daemon increments not started.
+
+[bfc81fa3-bf67-4dea-81e8-9a92c19e3a30] executor: claude. Daemon increments integrated on task-159.5-integration: CAPI client and proxy hooks 662a5b9 (credit prices from /models billing, policy-disabled and integrator-refused marking with a per-token refusal store and catalogRevision, onUsage and onModelRefused, usage deleted on revoke, slot fallback); usage store 579ef43 (copilot-usage.json in the daemon state dir, debounced atomic writes); discovery adapter f9e6a49 (createCopilotDiscoveryAdapter, unavailable carried through discovery, cacheScope); server wiring 108cc0a (adapter registered, models.discover schema accepts the Copilot profile, usage persisted and on the session summary, Copilot run spend = credits x $0.01 with the SDK estimate ignored, refused models passed to slot fallback). Orchestrator full run on the integration branch: protocol 99, session-view 75, transcript 259, webview 1217, extension 818, daemon 1538 passed with 1 failure (model-shortlist.test.ts profiled resume, ENOTEMPTY removing its temp dir in teardown) that passed in 3 solo runs and 2 full daemon reruns (1539 passed); not diagnosed; typecheck clean. Known gap: usage keyed by session id is not migrated if a session id changes mid-run. Live check in an isolated VS Code on macOS started with a VSIX from the integration branch.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
